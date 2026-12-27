@@ -1,0 +1,169 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements">
+    <Style src="ARPartyTheme.uss" />
+
+    <ui:VisualElement name="Root" class="root">
+        <ui:VisualElement name="Backdrop" class="backdrop" picking-mode="Ignore">
+            <ui:VisualElement class="backdrop-scrim" picking-mode="Ignore" />
+            <ui:VisualElement class="backdrop-grid" picking-mode="Ignore" />
+        </ui:VisualElement>
+
+        <!-- ============================= HOME SCREEN ============================= -->
+        <ui:VisualElement name="HomeScreen" class="screen home-screen">
+            <ui:VisualElement class="home-header">
+                <ui:Label text="AR PARTY&lt;color=#F97316&gt;.&lt;/color&gt;" class="brand-logo" />
+            </ui:VisualElement>
+
+            <ui:VisualElement class="home-center">
+                <ui:VisualElement class="emblem-wrap" picking-mode="Ignore">
+                    <ui:VisualElement class="ar-emblem" picking-mode="Ignore" />
+                </ui:VisualElement>
+                <ui:Label text="Play Together in AR!" class="home-tagline" />
+
+                <ui:VisualElement class="pill-field name-field">
+                    <ui:TextField name="PlayerNameField" value="Player 1" max-length="16" class="pill-input" />
+                    <ui:VisualElement class="pill-field-icon icon-edit" picking-mode="Ignore" />
+                </ui:VisualElement>
+
+                <ui:VisualElement class="action-tiles-row">
+                    <ui:Button name="JoinRoomButton" class="action-tile tile-join">
+                        <ui:VisualElement class="tile-icon tile-icon-join" picking-mode="Ignore" />
+                        <ui:Label text="Join Room" class="tile-label" picking-mode="Ignore" />
+                    </ui:Button>
+                    <ui:Button name="HostRoomButton" class="action-tile tile-host">
+                        <ui:VisualElement class="tile-icon tile-icon-host" picking-mode="Ignore" />
+                        <ui:Label text="Host Room" class="tile-label" picking-mode="Ignore" />
+                    </ui:Button>
+                </ui:VisualElement>
+            </ui:VisualElement>
+
+            <ui:Label text="REDUNDANT STUDIOS" class="studio-footer" />
+        </ui:VisualElement>
+
+        <!-- ============================= JOIN ROOM POPUP ============================= -->
+        <ui:VisualElement name="JoinCodePopup" class="popup-overlay hidden">
+            <ui:VisualElement class="popup-card">
+                <ui:Label text="JOIN ROOM" class="popup-title" />
+                <ui:VisualElement class="pill-field popup-field">
+                    <ui:TextField name="JoinCodeField" value="" max-length="6" class="pill-input" />
+                </ui:VisualElement>
+                <ui:VisualElement class="popup-actions">
+                    <ui:Button name="JoinCancelButton" text="CANCEL" class="btn-secondary" />
+                    <ui:Button name="JoinConfirmButton" text="JOIN" class="btn-primary-blue" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+        </ui:VisualElement>
+
+        <!-- ============================= LOBBY SCREEN ============================= -->
+        <ui:VisualElement name="LobbyScreen" class="screen lobby-screen hidden">
+            <ui:VisualElement class="lobby-header">
+                <ui:Button name="LobbyLeaveButton" class="lobby-back-btn">
+                    <ui:VisualElement class="lobby-back-icon" picking-mode="Ignore" />
+                    <ui:Label text="LEAVE" class="lobby-back-label" picking-mode="Ignore" />
+                </ui:Button>
+                <ui:Label text="AR PARTY" class="lobby-title" />
+                <ui:VisualElement class="room-code-pill">
+                    <ui:Label name="RoomCodeLabel" text="-----" class="room-code-text" />
+                    <ui:VisualElement class="room-copy-icon" picking-mode="Ignore" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+
+            <ui:VisualElement class="lobby-body">
+                <ui:VisualElement name="PlayersCard" class="card players-card">
+                    <ui:VisualElement class="card-header-row">
+                        <ui:VisualElement class="status-dot-green" picking-mode="Ignore" />
+                        <ui:Label name="PlayersHeaderLabel" text="Players · 0" class="card-header-title" />
+                    </ui:VisualElement>
+                    <ui:VisualElement class="hairline" picking-mode="Ignore" />
+                    <ui:VisualElement name="PlayersRowsContainer" class="players-rows" />
+                </ui:VisualElement>
+
+                <ui:VisualElement class="card game-card">
+                    <ui:Label text="GAME" class="game-card-label" />
+                    <ui:VisualElement class="game-row">
+                        <ui:VisualElement class="game-icon" picking-mode="Ignore" />
+                        <ui:DropdownField name="GameDropdown" class="game-dropdown" />
+                        <ui:VisualElement class="game-chevron" picking-mode="Ignore" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
+            </ui:VisualElement>
+
+            <ui:VisualElement class="lobby-footer">
+                <ui:Button name="RescanRoomButton" class="rescan-pill">
+                    <ui:VisualElement class="rescan-icon" picking-mode="Ignore" />
+                    <ui:Label text="RESCAN ROOM" class="rescan-label" picking-mode="Ignore" />
+                </ui:Button>
+                <ui:Button name="StartGameButton" text="START GAME" class="btn-cta-orange" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+
+        <!-- ============================= SCAN ROOM OVERLAY ============================= -->
+        <ui:VisualElement name="ScanScreen" class="screen scan-screen hidden">
+            <ui:VisualElement class="scan-top-pill">
+                <ui:Label text="SCAN ROOM" class="scan-title" />
+                <ui:Label name="ScanStatusLabel" text="Move phone slowly over floor &amp; walls" class="scan-status" />
+            </ui:VisualElement>
+
+            <ui:VisualElement class="scan-bottom">
+                <ui:Button name="DoneScanningButton" text="SCANNING..." class="btn-scan-done" />
+                <ui:Button name="ScanBackButton" text="BACK" class="btn-scan-back" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+
+        <!-- ============================= COUNTDOWN OVERLAY ============================= -->
+        <ui:VisualElement name="CountdownScreen" class="screen center-overlay hidden" picking-mode="Ignore">
+            <ui:Label name="CountdownLabel" text="3" class="countdown-label" picking-mode="Ignore" />
+        </ui:VisualElement>
+
+        <!-- ============================= BUBBLE RAIN HUD ============================= -->
+        <ui:VisualElement name="HudScreen" class="screen hud-screen hidden" picking-mode="Ignore">
+            <ui:VisualElement class="hud-top-row" picking-mode="Ignore">
+                <ui:VisualElement class="hud-corner hud-corner-left" picking-mode="Ignore">
+                    <ui:VisualElement class="hud-pill hud-score-pill" picking-mode="Ignore">
+                        <ui:VisualElement class="hud-star" picking-mode="Ignore" />
+                        <ui:VisualElement picking-mode="Ignore">
+                            <ui:Label text="SCORE" class="hud-pill-label" picking-mode="Ignore" />
+                            <ui:Label name="HudScoreLabel" text="0" class="hud-pill-value" picking-mode="Ignore" />
+                        </ui:VisualElement>
+                    </ui:VisualElement>
+                    <ui:Label name="HudComboLabel" text="x2" class="combo-pill hidden" picking-mode="Ignore" />
+                </ui:VisualElement>
+
+                <ui:Button name="HudExitButton" text="EXIT" class="hud-exit-btn" />
+
+                <ui:VisualElement class="hud-corner hud-corner-right" picking-mode="Ignore">
+                    <ui:VisualElement class="hud-pill hud-time-pill" picking-mode="Ignore">
+                        <ui:VisualElement class="hud-time-row" picking-mode="Ignore">
+                            <ui:Label text="TIME" class="hud-pill-label" picking-mode="Ignore" />
+                            <ui:Label name="HudTimerLabel" text="90s" class="hud-pill-value" picking-mode="Ignore" />
+                        </ui:VisualElement>
+                        <ui:VisualElement class="timer-bar-bg" picking-mode="Ignore">
+                            <ui:VisualElement name="HudTimerBarFill" class="timer-bar-fill" picking-mode="Ignore" />
+                        </ui:VisualElement>
+                    </ui:VisualElement>
+                </ui:VisualElement>
+            </ui:VisualElement>
+
+            <ui:VisualElement name="HudCrosshair" class="crosshair" picking-mode="Ignore" />
+
+            <ui:VisualElement class="hud-bottom-row" picking-mode="Ignore">
+                <ui:VisualElement class="hud-bottom-left" picking-mode="Ignore">
+                    <ui:Label name="HudPowerUpLabel" text="WIDE 5s" class="powerup-pill hidden" picking-mode="Ignore" />
+                    <ui:Label name="HudPhaseLabel" text="R1 • WARM-UP" class="phase-pill" picking-mode="Ignore" />
+                </ui:VisualElement>
+
+                <ui:Button name="FireButton" text="FIRE" class="fire-button" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+
+        <!-- ============================= RESULTS SCREEN ============================= -->
+        <ui:VisualElement name="ResultsScreen" class="screen center-overlay hidden">
+            <ui:VisualElement class="results-card">
+                <ui:Label text="ROUND COMPLETE" class="results-eyebrow" />
+                <ui:Label name="ResultsTitleLabel" text="Player 1 — 0 PTS" class="results-title" />
+                <ui:Label name="ResultsScoresLabel" text="1. Player 1 — 0 pts" class="results-scores" />
+                <ui:Button name="RematchButton" text="REMATCH" class="btn-cta-orange" />
+                <ui:Button name="ResultsLobbyButton" text="BACK TO LOBBY" class="btn-full-secondary" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

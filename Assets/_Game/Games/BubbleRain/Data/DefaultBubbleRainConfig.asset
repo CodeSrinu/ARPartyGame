@@ -1,0 +1,49 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 26bd29b217fa70a4ca4f654314ce40bb, type: 3}
+  m_Name: DefaultBubbleRainConfig
+  m_EditorClassIdentifier: Assembly-CSharp::ARParty.Games.BubbleRain.BubbleRainConfig
+  RoundDurationSeconds: 90
+  FeverDurationSeconds: 15
+  SpawnRadius: 2.6
+  MinSpawnRadius: 0.7
+  ExtraRadiusPerPlayer: 0.45
+  SpawnHeightMin: 2.4
+  SpawnHeightMax: 3.1
+  FloorY: 0.2
+  StartSpawnInterval: 0.35
+  MinSpawnInterval: 0.18
+  FeverSpawnInterval: 0.12
+  MaxActiveBubbles: 48
+  ExtraBubblesPerPlayer: 5
+  SpawnRateBoostPerPlayer: 0.14
+  FallSpeedMin: 0.55
+  FallSpeedMax: 0.95
+  GoldenSpeedMultiplier: 1.45
+  BubbleScale: 0.34
+  SwayAmplitude: 0.16
+  SwayFrequency: 1.25
+  GoldenChance: 0.14
+  HazardChance: 0.14
+  WideBlastChance: 0.05
+  FreezeChance: 0
+  NormalPoints: 1
+  GoldenPoints: 5
+  HazardPenalty: -3
+  HazardJamSeconds: 2
+  ComboResetSeconds: 3
+  MaxComboMultiplier: 4
+  AimHitRadius: 0.28
+  WideBlastDuration: 5
+  WideBlastRadius: 0.95
+  FreezeDuration: 3
+  FreezeSpeedFactor: 0.3
