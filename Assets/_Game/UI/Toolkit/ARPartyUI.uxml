@@ -21,7 +21,7 @@
 
                 <ui:VisualElement class="pill-field name-field">
                     <ui:TextField name="PlayerNameField" value="Player 1" max-length="16" class="pill-input" />
-                    <ui:VisualElement class="pill-field-icon icon-edit" picking-mode="Ignore" />
+                    <ui:Button name="EditNameButton" class="pill-field-icon icon-edit edit-name-button" />
                 </ui:VisualElement>
 
                 <ui:VisualElement class="action-tiles-row">
@@ -60,11 +60,11 @@
                     <ui:VisualElement class="lobby-back-icon" picking-mode="Ignore" />
                     <ui:Label text="LEAVE" class="lobby-back-label" picking-mode="Ignore" />
                 </ui:Button>
-                <ui:Label text="AR PARTY" class="lobby-title" />
-                <ui:VisualElement class="room-code-pill">
-                    <ui:Label name="RoomCodeLabel" text="-----" class="room-code-text" />
+                <ui:Label text="LOBBY" class="lobby-title" />
+                <ui:Button name="RoomCodeButton" class="room-code-pill room-code-button">
+                    <ui:Label name="RoomCodeLabel" text="-----" class="room-code-text" picking-mode="Ignore" />
                     <ui:VisualElement class="room-copy-icon" picking-mode="Ignore" />
-                </ui:VisualElement>
+                </ui:Button>
             </ui:VisualElement>
 
             <ui:VisualElement class="lobby-body">
@@ -78,12 +78,25 @@
                 </ui:VisualElement>
 
                 <ui:VisualElement class="card game-card">
-                    <ui:Label text="GAME" class="game-card-label" />
-                    <ui:VisualElement class="game-row">
-                        <ui:VisualElement class="game-icon" picking-mode="Ignore" />
-                        <ui:DropdownField name="GameDropdown" class="game-dropdown" />
-                        <ui:VisualElement class="game-chevron" picking-mode="Ignore" />
+                    <ui:VisualElement class="game-card-head">
+                        <ui:Label text="GAME" class="game-card-label" />
                     </ui:VisualElement>
+                    <ui:Button name="GameSelectButton" class="game-select">
+                        <ui:VisualElement name="GameIcon" class="game-icon" picking-mode="Ignore" />
+                        <ui:Label name="GameNameLabel" text="Bubble Rain" class="game-name" picking-mode="Ignore" />
+                        <ui:VisualElement class="game-chevron" picking-mode="Ignore" />
+                    </ui:Button>
+                    <ui:VisualElement name="GameListPopup" class="game-list hidden">
+                        <ui:Button name="GameChoice0" class="game-choice">
+                            <ui:VisualElement class="game-icon" picking-mode="Ignore" />
+                            <ui:Label name="GameChoiceLabel0" text="Bubble Rain" class="game-choice-label" picking-mode="Ignore" />
+                        </ui:Button>
+                        <ui:Button name="GameChoice1" class="game-choice">
+                            <ui:VisualElement class="game-icon" picking-mode="Ignore" />
+                            <ui:Label name="GameChoiceLabel1" text="RC Sprint" class="game-choice-label" picking-mode="Ignore" />
+                        </ui:Button>
+                    </ui:VisualElement>
+                    <ui:Label name="GamePermissionHint" text="Only the host can change or start the game" class="game-hint hidden" />
                 </ui:VisualElement>
             </ui:VisualElement>
 
@@ -153,6 +166,27 @@
 
                 <ui:Button name="FireButton" text="FIRE" class="fire-button" />
             </ui:VisualElement>
+        </ui:VisualElement>
+
+        <!-- ============================= RC SPRINT SCREEN ============================= -->
+        <ui:VisualElement name="SandboxScreen" class="screen sandbox-screen hidden">
+            <ui:VisualElement class="rcs-top-bar">
+                <ui:Button name="SandboxExitButton" text="EXIT" class="rcs-exit-btn" />
+                <ui:Label text="RC SPRINT" class="rcs-title" />
+                <ui:Button name="SandboxResetButton" text="RESET" class="rcs-reset-btn" />
+            </ui:VisualElement>
+
+            <ui:VisualElement class="rcs-speed-pill">
+                <ui:Label text="SPEED" class="rcs-speed-label" picking-mode="Ignore" />
+                <ui:VisualElement class="rcs-speed-row" picking-mode="Ignore">
+                    <ui:Label name="SandboxSpeedLabel" text="0.0" class="rcs-speed-value" picking-mode="Ignore" />
+                    <ui:Label text="m/s" class="rcs-speed-unit" picking-mode="Ignore" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+
+            <ui:Label name="SandboxFinishedLabel" text="FINISH!" class="rcs-finished-label hidden" picking-mode="Ignore" />
+
+            <ui:VisualElement name="RCCarControlsHost" class="rc-controls-host" />
         </ui:VisualElement>
 
         <!-- ============================= RESULTS SCREEN ============================= -->

@@ -1,0 +1,7 @@
+{
+  "name": "ARParty.RCCar.Sim.PlayModeTests",
+  "rootNamespace": "ARParty.RCCar.Tests",
+  "references": ["ARParty.RCCar.Sim", "ARParty.RCCar.Client", "ARParty.Games.RCSprint", "Unity.InputSystem"],
+  "optionalUnityReferences": ["TestAssemblies"],
+  "autoReferenced": false
+}

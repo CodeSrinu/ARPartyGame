@@ -29,3 +29,18 @@
   - Use crisp transparent PNG/SVG icon assets instead of text hacks (`v`, `>`, `●`).
 - **Mandatory Visual QA Loop:**
   - Always capture Game View at portrait mobile resolution (`750×1334` or `1080×2280`) with `--source camera --overlay true` and inspect with `read_file` **side-by-side against the approved mockup** before calling any screen done.
+
+## Orientation policy (per-game)
+- **Platform shell (Home, Lobby, Scan, Results): portrait only.**
+- **Bubble Rain: portrait + both landscape directions.**
+- **RC Sprint: landscape only — the game enters landscape immediately on start (no portrait moment), supports left/right landscape, and portrait is blocked.**
+- **Future games: choose per gameplay; default is the platform portrait policy.**
+- Implemented in `ARParty.Core.GameFlow.GameOrientationPolicy`, applied by `GameManager.SetState`: gameplay states (Countdown/Playing/Fever/Sandbox) use the selected game's allowed set; every other state restores the platform portrait policy. Landscape-only games rotate to `LandscapeLeft` on entry so the screen turns immediately; afterwards auto-rotation is constrained to the allowed set.
+- On rotation, held touch input MUST neutralize within one tick (see `RCCarControlsView.TryDetectRotation`), and UI Toolkit layouts must respect safe areas. Portrait captures remain the mandatory QA baseline for new screens; games that allow landscape (Bubble Rain, RC Sprint) must also be visually checked in landscape.
+
+## RC Sprint and coding-model handoff
+
+- Start RC Sprint tasks with Docs/RC-Sprint-Research/01-vision-and-scope.md and the relevant study.
+- Project skills are in Skills/. Read the relevant SKILL.md explicitly when your coding host does not discover project skills.
+- Use Docs/DeepSeek-Workflow/task-prompt.md for bounded coding assignments.
+- Search Docs/ERRORS.md and Docs/ENGINEERING_NOTES.md for recurring failures. Record verified fixes and their evidence in Docs/ERRORS.md.

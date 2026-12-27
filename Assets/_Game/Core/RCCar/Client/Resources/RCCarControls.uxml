@@ -1,0 +1,29 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements">
+    <Style src="../../../../UI/Toolkit/ARPartyTheme.uss" />
+    <Style src="RCCarControls.uss" />
+
+    <ui:VisualElement name="RCCarControlsRoot" class="rc-controls">
+        <ui:VisualElement class="rc-thumb-zones">
+            <ui:VisualElement class="rc-zone rc-steer-zone">
+                <ui:VisualElement name="SteerWheel" class="rc-steer-wheel">
+                    <ui:VisualElement class="rc-wheel-ring" picking-mode="Ignore" />
+                    <ui:VisualElement class="rc-wheel-spoke-h" picking-mode="Ignore" />
+                    <ui:VisualElement class="rc-wheel-spoke-v" picking-mode="Ignore" />
+                    <ui:VisualElement name="SteerWheelKnob" class="rc-wheel-knob" picking-mode="Ignore" />
+                    <ui:VisualElement class="rc-wheel-center-dot" picking-mode="Ignore" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+
+            <ui:VisualElement class="rc-zone rc-pedal-zone">
+                <ui:VisualElement class="rc-pedal-row">
+                    <ui:VisualElement name="BrakeButton" class="rc-pedal rc-brake">
+                        <ui:Label text="BRAKE" class="rc-pedal-label" picking-mode="Ignore" />
+                    </ui:VisualElement>
+                    <ui:VisualElement name="GasButton" class="rc-pedal rc-gas">
+                        <ui:Label text="GAS" class="rc-pedal-label" picking-mode="Ignore" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

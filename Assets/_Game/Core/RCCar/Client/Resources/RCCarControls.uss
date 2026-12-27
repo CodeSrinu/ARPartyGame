@@ -1,0 +1,185 @@
+/* ============================================================================
+   RC Sprint — steering wheel + pedals, landscape two-thumb layout.
+   Uses the shared ARPartyTheme.uss tokens (imported by RCCarControls.uxml).
+   ============================================================================ */
+
+.rc-controls {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
+    padding: 12px 20px 18px 20px;
+    color: var(--text-primary);
+}
+
+.rc-thumb-zones {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
+    width: 100%;
+}
+
+.rc-zone {
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+}
+
+.rc-steer-zone {
+    width: 44%;
+    align-items: flex-start;
+}
+
+.rc-pedal-zone {
+    width: 48%;
+}
+
+/* ---------------- Steering wheel ---------------- */
+
+.rc-steer-wheel {
+    position: relative;
+    width: 130px;
+    height: 130px;
+    border-radius: 65px;
+    background-color: rgba(18, 28, 49, 0.55);
+    border-width: 0;
+    transition-property: background-color;
+    transition-duration: 0.08s;
+}
+
+.rc-wheel-ring {
+    position: absolute;
+    left: 4px;
+    top: 4px;
+    right: 4px;
+    bottom: 4px;
+    border-radius: 61px;
+    border-width: 10px;
+    border-color: #26334D;
+    background-color: rgba(0, 0, 0, 0);
+}
+
+.rc-steer-wheel.is-active .rc-wheel-ring {
+    border-color: #38BDF8;
+}
+
+.rc-wheel-spoke-h {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    top: 50%;
+    height: 7px;
+    margin-top: -3px;
+    border-radius: 3px;
+    background-color: #26334D;
+}
+
+.rc-steer-wheel.is-active .rc-wheel-spoke-h {
+    background-color: #38BDF8;
+}
+
+.rc-wheel-spoke-v {
+    position: absolute;
+    top: 14px;
+    bottom: 14px;
+    left: 50%;
+    width: 7px;
+    margin-left: -3px;
+    border-radius: 3px;
+    background-color: #26334D;
+}
+
+.rc-steer-wheel.is-active .rc-wheel-spoke-v {
+    background-color: #38BDF8;
+}
+
+.rc-wheel-center-dot {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 26px;
+    height: 26px;
+    margin-left: -13px;
+    margin-top: -13px;
+    border-radius: 13px;
+    background-color: #0F172A;
+    border-width: 2px;
+    border-color: #38455F;
+}
+
+.rc-steer-wheel.is-active .rc-wheel-center-dot {
+    border-color: #38BDF8;
+}
+
+.rc-wheel-knob {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 22px;
+    height: 22px;
+    margin-left: -11px;
+    margin-top: -11px;
+    border-radius: 11px;
+    background-color: var(--cyan-accent);
+    border-width: 2px;
+    border-color: rgba(255, 255, 255, 0.8);
+}
+
+/* ---------------- Gas / brake pedals ---------------- */
+
+.rc-pedal-row {
+    flex-direction: row;
+    align-items: stretch;
+    justify-content: flex-end;
+    width: 100%;
+    height: 96px;
+    margin-bottom: 8px;
+}
+
+.rc-pedal {
+    flex-grow: 1;
+    flex-basis: 0;
+    max-width: 150px;
+    height: 96px;
+    border-radius: 24px;
+    border-width: 1px;
+    justify-content: center;
+    align-items: center;
+    transition-property: scale, background-color, border-color;
+    transition-duration: 0.08s;
+}
+
+.rc-gas {
+    margin-left: 10px;
+    background-color: rgba(34, 197, 94, 0.2);
+    border-color: rgba(34, 197, 94, 0.55);
+}
+
+.rc-gas.is-held {
+    scale: 0.95 0.95;
+    background-color: var(--green-ready);
+    border-color: rgba(255, 255, 255, 0.7);
+}
+
+.rc-brake {
+    margin-right: 10px;
+    background-color: rgba(239, 68, 68, 0.16);
+    border-color: rgba(239, 68, 68, 0.55);
+}
+
+.rc-brake.is-held {
+    scale: 0.95 0.95;
+    background-color: var(--coral-danger);
+    border-color: rgba(255, 255, 255, 0.7);
+}
+
+.rc-pedal-label {
+    font-size: 13px;
+    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-ExtraBold.ttf");
+    color: var(--text-primary);
+    letter-spacing: 1.2px;
+    -unity-text-align: middle-center;
+}

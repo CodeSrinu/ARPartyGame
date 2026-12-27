@@ -122,6 +122,19 @@
     border-color: rgba(148, 163, 184, 0.22);
     padding: 0;
     margin: 0;
+    transition-property: border-color, box-shadow, background-color;
+    transition-duration: 0.1s;
+}
+
+.pill-field:hover {
+    border-color: rgba(148, 163, 184, 0.38);
+}
+
+/* TextField focus is mirrored onto its pill wrapper by ARPartyUIToolkitController. */
+.pill-field.is-focused {
+    border-color: var(--cyan-accent);
+    background-color: #14233E;
+    box-shadow: 0 0 16px rgba(56, 189, 248, 0.32);
 }
 
 .pill-input {
@@ -134,6 +147,8 @@
     -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-Bold.ttf");
     font-size: 16px;
     color: var(--text-primary);
+    --unity-cursor-color: #38BDF8;
+    --unity-selection-color: rgba(56, 189, 248, 0.45);
 }
 
 .pill-input > .unity-text-field__input {
@@ -173,13 +188,31 @@
     top: 50%;
     width: 18px;
     height: 18px;
-    margin-top: -9px;
+    margin: -9px 0 0 0;
+    padding: 0;
+    border-width: 0;
+    background-color: rgba(0, 0, 0, 0);
     -unity-background-scale-mode: scale-to-fit;
     -unity-background-image-tint-color: #8B9AB3;
+    transition-property: scale;
+    transition-duration: 0.1s;
+}
+
+.pill-field-icon:hover {
+    -unity-background-image-tint-color: var(--cyan-accent);
+}
+
+.pill-field-icon:active {
+    scale: 0.9 0.9;
 }
 
 .icon-edit {
     background-image: url("project://database/Assets/_Game/UI/icon_edit.png");
+}
+
+.edit-name-button {
+    /* Button defaults are reset above; the icon lives in the right-side gutter and never covers the text area. */
+    cursor: link;
 }
 
 /* ============================== HOME SCREEN ============================== */
@@ -750,19 +783,135 @@
     padding: 11px 16px 11px 16px;
 }
 
+.game-card-head {
+    flex-direction: row;
+    align-items: center;
+    height: 18px;
+}
+
 .game-card-label {
     font-size: 10px;
     -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-ExtraBold.ttf");
     color: var(--cyan-accent);
     letter-spacing: 1.4px;
-    margin: 0 0 2px 0;
+    margin: 0;
     padding: 0;
 }
 
-.game-row {
+.game-test-badge {
+    position: relative;
+    right: auto;
+    top: auto;
+    height: 16px;
+    margin: 0 0 0 8px;
+    padding: 0 6px;
+    font-size: 8px;
+}
+
+.game-hint {
+    margin-top: 4px;
+    font-size: 10px;
+    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-Bold.ttf");
+    color: var(--amber-wait);
+    letter-spacing: 0.3px;
+    white-space: normal;
+}
+
+/* ---------------- Custom game selector ---------------- */
+
+.game-select {
     flex-direction: row;
     align-items: center;
-    height: 34px;
+    height: 44px;
+    margin: 10px 0 0 0;
+    padding: 0 14px;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: rgba(148, 163, 184, 0.22);
+    background-color: #121C31;
+    transition-property: border-color, background-color;
+    transition-duration: 0.1s;
+}
+
+.game-select:hover {
+    border-color: rgba(148, 163, 184, 0.38);
+}
+
+.game-select:active {
+    background-color: #16233E;
+}
+
+.game-select:disabled {
+    opacity: 0.55;
+}
+
+.game-select.is-open {
+    border-color: var(--cyan-accent);
+}
+
+.game-name {
+    flex-grow: 1;
+    font-size: 15px;
+    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-ExtraBold.ttf");
+    color: var(--text-primary);
+    -unity-text-align: middle-left;
+    margin-left: 9px;
+    white-space: nowrap;
+}
+
+.game-list {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    top: 62px;
+    flex-direction: column;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: rgba(148, 163, 184, 0.28);
+    background-color: #16233E;
+    box-shadow: 0 10px 26px rgba(2, 6, 18, 0.55);
+}
+
+.game-choice {
+    flex-direction: row;
+    align-items: center;
+    height: 46px;
+    margin: 4px 6px;
+    padding: 0 12px;
+    border-radius: 12px;
+    border-width: 0;
+    background-color: rgba(0, 0, 0, 0);
+    color: var(--text-primary);
+    font-size: 14px;
+    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-Bold.ttf");
+    -unity-text-align: middle-left;
+    transition-property: background-color;
+    transition-duration: 0.08s;
+}
+
+.game-choice:hover {
+    background-color: rgba(56, 189, 248, 0.12);
+}
+
+.game-choice:active {
+    background-color: rgba(56, 189, 248, 0.2);
+}
+
+.game-choice.is-selected {
+    background-color: rgba(56, 189, 248, 0.16);
+}
+
+.game-choice.is-selected .game-choice-label {
+    color: var(--cyan-accent);
+}
+
+.game-choice-label {
+    -unity-text-align: middle-left;
+    white-space: nowrap;
+}
+
+.game-choice .game-icon {
+    margin-right: 10px;
 }
 
 .game-icon {
@@ -773,45 +922,8 @@
     -unity-background-scale-mode: scale-to-fit;
 }
 
-.game-dropdown {
-    flex-grow: 1;
-    height: 34px;
-    margin: 0;
-    padding: 0;
-    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-ExtraBold.ttf");
-}
-
-.game-dropdown > .unity-base-field__input {
-    background-color: rgba(0, 0, 0, 0);
-    border-width: 0;
-    border-radius: 0;
-    padding: 0;
-    margin: 0;
-    height: 34px;
-    align-items: center;
-}
-
-.game-dropdown .unity-base-popup-field__input {
-    background-color: rgba(0, 0, 0, 0);
-    border-width: 0;
-    padding: 0;
-    margin: 0;
-    align-items: center;
-    flex-direction: row;
-}
-
-.game-dropdown .unity-popup-field__text {
-    font-size: 15.5px;
-    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-ExtraBold.ttf");
-    color: var(--text-primary);
-    -unity-text-align: middle-left;
-    padding: 0;
-    margin: 0;
-    white-space: nowrap;
-}
-
-.game-dropdown .unity-base-popup-field__arrow {
-    display: none;
+.game-icon.is-rcsprint {
+    background-image: url("project://database/Assets/_Game/UI/icon_rc_car.png");
 }
 
 .game-chevron {
@@ -821,6 +933,36 @@
     background-image: url("project://database/Assets/_Game/UI/icon_chevron_down.png");
     -unity-background-scale-mode: scale-to-fit;
     -unity-background-image-tint-color: #7D8CA6;
+    transition-property: rotate;
+    transition-duration: 0.12s;
+}
+
+.game-select.is-open .game-chevron {
+    rotate: 180deg;
+    -unity-background-image-tint-color: var(--cyan-accent);
+}
+
+/* ---------------- Room code copy button ---------------- */
+
+.room-code-button {
+    transition-property: border-color, background-color;
+    transition-duration: 0.1s;
+}
+
+.room-code-button:hover {
+    border-color: var(--cyan-accent);
+}
+
+.room-code-button:active {
+    background-color: rgba(56, 189, 248, 0.16);
+}
+
+.room-code-button.is-copied {
+    border-color: var(--green-ready);
+}
+
+.room-code-button.is-copied .room-code-text {
+    color: var(--green-ready);
 }
 
 .lobby-footer {
@@ -883,7 +1025,7 @@
     -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-ExtraBold.ttf");
     letter-spacing: 1.4px;
     -unity-text-align: middle-center;
-    box-shadow: 0 4px 10px rgba(249, 115, 22, 0.18);
+    box-shadow: none;
     transition-property: scale, background-color;
     transition-duration: 0.1s;
 }
@@ -897,6 +1039,151 @@
     scale: 0.98 0.98;
     background-color: var(--orange-deep);
     background-image: none;
+}
+
+.btn-cta-orange:disabled {
+    background-color: rgba(30, 41, 59, 0.78);
+    background-image: none;
+    border-color: var(--border-subtle);
+    color: var(--text-secondary);
+    box-shadow: none;
+}
+
+/* ============================== RC SPRINT SCREEN ============================== */
+
+.sandbox-screen {
+    padding: 0;
+}
+
+.rcs-top-bar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin: 14px 18px 0 18px;
+}
+
+.rcs-exit-btn {
+    height: 40px;
+    padding: 0 18px;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: var(--border-strong);
+    background-color: rgba(10, 16, 30, 0.82);
+    color: var(--text-secondary);
+    font-size: 11px;
+    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-ExtraBold.ttf");
+    letter-spacing: 1px;
+    -unity-text-align: middle-center;
+    transition-property: border-color, color, background-color;
+    transition-duration: 0.1s;
+}
+
+.rcs-exit-btn:hover {
+    border-color: var(--cyan-accent);
+    color: var(--text-primary);
+}
+
+.rcs-exit-btn:active {
+    background-color: rgba(56, 189, 248, 0.14);
+}
+
+.rcs-title {
+    font-size: 17px;
+    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-ExtraBold.ttf");
+    color: var(--text-primary);
+    letter-spacing: 1.4px;
+    -unity-text-align: middle-center;
+}
+
+.rcs-reset-btn {
+    height: 40px;
+    padding: 0 18px;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: rgba(56, 189, 248, 0.5);
+    background-color: rgba(10, 16, 30, 0.82);
+    color: var(--cyan-accent);
+    font-size: 11px;
+    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-ExtraBold.ttf");
+    letter-spacing: 1px;
+    -unity-text-align: middle-center;
+    transition-property: border-color, color, background-color;
+    transition-duration: 0.1s;
+}
+
+.rcs-reset-btn:hover {
+    border-color: var(--cyan-accent);
+    color: #7DD3FC;
+}
+
+.rcs-reset-btn:active {
+    background-color: rgba(56, 189, 248, 0.18);
+}
+
+.rcs-speed-pill {
+    position: absolute;
+    left: 18px;
+    top: 66px;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 8px 14px;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: rgba(255, 255, 255, 0.14);
+    background-color: var(--hud-pill);
+}
+
+.rcs-speed-label {
+    font-size: 9px;
+    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-ExtraBold.ttf");
+    color: var(--text-secondary);
+    letter-spacing: 1.2px;
+}
+
+.rcs-speed-row {
+    flex-direction: row;
+    align-items: baseline;
+}
+
+.rcs-speed-value {
+    font-size: 24px;
+    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-ExtraBold.ttf");
+    color: var(--text-primary);
+    margin-right: 4px;
+}
+
+.rcs-speed-unit {
+    font-size: 11px;
+    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-Bold.ttf");
+    color: var(--text-secondary);
+}
+
+.rcs-finished-label {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 40%;
+    font-size: 40px;
+    -unity-font-definition: url("project://database/Assets/_Game/UI/Fonts/Poppins-ExtraBold.ttf");
+    color: var(--green-ready);
+    letter-spacing: 2px;
+    -unity-text-align: middle-center;
+}
+
+.rc-controls-host {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+}
+
+.rc-controls-template {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
 }
 
 /* ============================== SCAN ROOM OVERLAY ============================== */

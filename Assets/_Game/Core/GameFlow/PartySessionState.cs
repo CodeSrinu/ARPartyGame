@@ -107,19 +107,29 @@ namespace ARParty.Core.GameFlow
             OnSessionChanged?.Invoke();
         }
 
-        public void SelectGame(string gameId)
+        public bool SelectGame(string gameId)
         {
+            if (IsInRoom && !IsHost)
+            {
+                StatusMessage = "Only the host can choose the game";
+                OnSessionChanged?.Invoke();
+                return false;
+            }
+
             MiniGameDescriptor descriptor = GameCatalog.FindById(gameId);
             if (!descriptor.IsAvailable)
             {
                 StatusMessage = $"{descriptor.DisplayName} is coming later — select Bubble Rain for v1";
                 OnSessionChanged?.Invoke();
-                return;
+                return false;
             }
 
             SelectedGameId = descriptor.GameId;
-            StatusMessage = $"Selected {descriptor.DisplayName}";
+            StatusMessage = descriptor.IsTestOnly
+                ? $"Selected {descriptor.DisplayName} test sandbox"
+                : $"Selected {descriptor.DisplayName}";
             OnSessionChanged?.Invoke();
+            return true;
         }
 
         public void SetLocalAlignment(bool aligned)

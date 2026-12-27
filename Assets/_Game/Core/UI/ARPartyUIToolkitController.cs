@@ -3,6 +3,7 @@ using System.Text;
 using ARParty.Core.AR;
 using ARParty.Core.GameFlow;
 using ARParty.Games.BubbleRain;
+using ARParty.RCCar.Client;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -10,11 +11,13 @@ namespace ARParty.Core.UI
 {
     /// <summary>
     /// Modern UI Toolkit controller driving Home (v3), Join Popup, Lobby (v4),
-    /// Room Scan overlay, Countdown, Bubble Rain HUD, and Results.
+    /// Room Scan overlay, Countdown, Bubble Rain HUD, RC Sprint test sandbox, and Results.
     /// </summary>
     [RequireComponent(typeof(UIDocument))]
     public sealed class ARPartyUIToolkitController : MonoBehaviour
     {
+        private const string ControlsResourceName = "RCCarControls";
+
         [SerializeField] private GameManager gameManager;
         [SerializeField] private RoomPlaneScanner roomScanner;
         [SerializeField] private BubbleRainController bubbleShooter;
@@ -28,14 +31,28 @@ namespace ARParty.Core.UI
         private VisualElement countdownScreen;
         private VisualElement hudScreen;
         private VisualElement resultsScreen;
+        private VisualElement sandboxScreen;
+        private VisualElement rcControlsHost;
 
         private TextField playerNameField;
         private TextField homeJoinCodeField;
         private TextField joinCodeField;
+        private Button editNameButton;
+        private Button roomCodeButton;
         private Label roomCodeLabel;
         private Label playersHeaderLabel;
         private VisualElement playersRowsContainer;
-        private DropdownField gameDropdown;
+        private Button gameSelectButton;
+        private VisualElement gameIcon;
+        private Label gameNameLabel;
+        private VisualElement gameListPopup;
+        private readonly List<Button> gameChoiceButtons = new List<Button>();
+        private Label gamePermissionHint;
+        private Button startGameButton;
+        private Button sandboxExitButton;
+        private Button sandboxResetButton;
+        private Label sandboxSpeedLabel;
+        private Label sandboxFinishedLabel;
 
         private Label scanStatusLabel;
         private Button doneScanningButton;
@@ -52,6 +69,16 @@ namespace ARParty.Core.UI
 
         private Label resultsTitleLabel;
         private Label resultsScoresLabel;
+
+        private RCCarControlsView rcControlsView;
+        private ARParty.Games.RCSprint.RCSprintSandboxHost sandboxHost;
+        private Rect lastSandboxSafeArea;
+        private int lastSandboxScreenWidth;
+        private int lastSandboxScreenHeight;
+
+        private readonly List<MiniGameDescriptor> lobbyGames = new List<MiniGameDescriptor>();
+        private bool gameListOpen;
+        private float copiedFeedbackUntil;
 
         private float scanElapsedSeconds;
         private readonly StringBuilder sb = new StringBuilder(128);
@@ -91,6 +118,18 @@ namespace ARParty.Core.UI
                 gameManager.OnScoreOrComboChanged -= HandleScoreOrComboChanged;
                 gameManager.Session.OnSessionChanged -= RefreshLobby;
             }
+
+            UnbindSandboxControls();
+        }
+
+        private void OnApplicationFocus(bool hasFocus)
+        {
+            rcControlsView?.OnApplicationFocus(hasFocus);
+        }
+
+        private void OnApplicationPause(bool isPaused)
+        {
+            rcControlsView?.OnApplicationPause(isPaused);
         }
 
         private void BindVisualElements()
@@ -106,17 +145,38 @@ namespace ARParty.Core.UI
             countdownScreen = root.Q<VisualElement>("CountdownScreen");
             hudScreen = root.Q<VisualElement>("HudScreen");
             resultsScreen = root.Q<VisualElement>("ResultsScreen");
+            sandboxScreen = root.Q<VisualElement>("SandboxScreen");
+            rcControlsHost = root.Q<VisualElement>("RCCarControlsHost");
 
             playerNameField = root.Q<TextField>("PlayerNameField");
             homeJoinCodeField = root.Q<TextField>("HomeJoinCodeField");
             joinCodeField = root.Q<TextField>("JoinCodeField");
-            if (playerNameField != null) playerNameField.textEdition.placeholder = "Your name";
-            if (homeJoinCodeField != null) homeJoinCodeField.textEdition.placeholder = "Room code to join...";
-            if (joinCodeField != null) joinCodeField.textEdition.placeholder = "Room code to join...";
+            editNameButton = root.Q<Button>("EditNameButton");
+            ConfigureTextInput(playerNameField, "Your name");
+            ConfigureTextInput(homeJoinCodeField, "Room code to join...");
+            ConfigureTextInput(joinCodeField, "Room code to join...");
+
+            roomCodeButton = root.Q<Button>("RoomCodeButton");
             roomCodeLabel = root.Q<Label>("RoomCodeLabel");
             playersHeaderLabel = root.Q<Label>("PlayersHeaderLabel");
             playersRowsContainer = root.Q<VisualElement>("PlayersRowsContainer");
-            gameDropdown = root.Q<DropdownField>("GameDropdown");
+            gameSelectButton = root.Q<Button>("GameSelectButton");
+            gameIcon = root.Q<VisualElement>("GameIcon");
+            gameNameLabel = root.Q<Label>("GameNameLabel");
+            gameListPopup = root.Q<VisualElement>("GameListPopup");
+            gameChoiceButtons.Clear();
+            for (int i = 0; ; i++)
+            {
+                Button choice = root.Q<Button>("GameChoice" + i);
+                if (choice == null) break;
+                gameChoiceButtons.Add(choice);
+            }
+            gamePermissionHint = root.Q<Label>("GamePermissionHint");
+            startGameButton = root.Q<Button>("StartGameButton");
+            sandboxExitButton = root.Q<Button>("SandboxExitButton");
+            sandboxResetButton = root.Q<Button>("SandboxResetButton");
+            sandboxSpeedLabel = root.Q<Label>("SandboxSpeedLabel");
+            sandboxFinishedLabel = root.Q<Label>("SandboxFinishedLabel");
 
             scanStatusLabel = root.Q<Label>("ScanStatusLabel");
             doneScanningButton = root.Q<Button>("DoneScanningButton");
@@ -134,7 +194,47 @@ namespace ARParty.Core.UI
             resultsTitleLabel = root.Q<Label>("ResultsTitleLabel");
             resultsScoresLabel = root.Q<Label>("ResultsScoresLabel");
 
+            BindSandboxControls();
+
+            // The pencil is a real button in the icon gutter; it only focuses the name field.
+            editNameButton?.RegisterCallback<ClickEvent>(_ =>
+            {
+                PlayClick();
+                FocusPlayerNameFieldAtEnd();
+            });
+
             // Bind buttons
+            roomCodeButton?.RegisterCallback<ClickEvent>(_ =>
+            {
+                CopyRoomCodeToClipboard();
+            });
+
+            gameSelectButton?.RegisterCallback<ClickEvent>(_ =>
+            {
+                if (gameManager == null || !gameManager.Session.IsHost) return;
+                PlayClick();
+                SetGameListOpen(!gameListOpen);
+            });
+
+            for (int i = 0; i < gameChoiceButtons.Count; i++)
+            {
+                int choiceIndex = i;
+                gameChoiceButtons[i].RegisterCallback<ClickEvent>(_ =>
+                {
+                    if (choiceIndex < 0 || choiceIndex >= lobbyGames.Count) return;
+                    PlayClick();
+                    gameManager?.SelectGame(lobbyGames[choiceIndex].GameId);
+                    SetGameListOpen(false);
+                });
+            }
+
+            sandboxResetButton?.RegisterCallback<ClickEvent>(_ =>
+            {
+                PlayClick();
+                FindAnyObjectByType<ARParty.Games.RCSprint.RCSprintSandboxHost>()?.ResetCar();
+                Show(sandboxFinishedLabel, false);
+            });
+
             root.Q<Button>("JoinRoomButton")?.RegisterCallback<ClickEvent>(_ =>
             {
                 PlayClick();
@@ -187,11 +287,15 @@ namespace ARParty.Core.UI
                 PlayClick();
                 gameManager?.BeginRoomScanOnly();
             });
-            root.Q<Button>("StartGameButton")?.RegisterCallback<ClickEvent>(_ =>
+            startGameButton?.RegisterCallback<ClickEvent>(_ =>
             {
                 PlayClick();
-                if (gameManager != null && gameManager.HasScannedRoom) gameManager.BeginCountdown();
-                else gameManager?.BeginRoomScanOnly();
+                gameManager?.StartSelectedGame();
+            });
+            sandboxExitButton?.RegisterCallback<ClickEvent>(_ =>
+            {
+                PlayClick();
+                gameManager?.ReturnToLobby();
             });
             doneScanningButton?.RegisterCallback<ClickEvent>(_ =>
             {
@@ -225,33 +329,220 @@ namespace ARParty.Core.UI
                 gameManager?.ReturnToLobby();
             });
 
-            if (gameDropdown != null)
+            SetupGameDropdown();
+        }
+
+        private void ConfigureTextInput(TextField field, string placeholder)
+        {
+            if (field == null) return;
+
+            field.textEdition.placeholder = placeholder;
+            field.textEdition.hidePlaceholderOnFocus = false;
+            field.textEdition.isReadOnly = false;
+
+            // Caret and selection colours are set through the Unity USS custom properties
+            // (--unity-cursor-color / --unity-selection-color) in ARPartyTheme.uss.
+            VisualElement wrapper = field.parent;
+            if (wrapper != null)
             {
-                MiniGameDescriptor[] games = GameCatalog.GetGames();
-                var choices = new List<string>(games.Length);
-                for (int i = 0; i < games.Length; i++)
-                {
-                    MiniGameDescriptor d = games[i];
-                    choices.Add(d.IsAvailable ? $"{d.DisplayName}  •  {d.RoundSeconds}s" : $"{d.DisplayName}  (Soon)");
-                }
-                gameDropdown.choices = choices;
-                gameDropdown.index = 0;
-                gameDropdown.RegisterValueChangedCallback(evt =>
-                {
-                    PlayClick();
-                    int idx = gameDropdown.index;
-                    if (idx >= 0 && idx < games.Length) gameManager?.SelectGame(games[idx].GameId);
-                });
+                field.RegisterCallback<FocusInEvent>(_ => wrapper.AddToClassList("is-focused"));
+                field.RegisterCallback<FocusOutEvent>(_ => wrapper.RemoveFromClassList("is-focused"));
             }
+
+            field.RegisterCallback<KeyDownEvent>(evt =>
+            {
+                if (evt.keyCode != KeyCode.Return && evt.keyCode != KeyCode.KeypadEnter) return;
+
+                if (field == joinCodeField)
+                {
+                    string code = joinCodeField.value;
+                    if (string.IsNullOrWhiteSpace(code)) return;
+                    SavePlayerName();
+                    Show(joinCodePopup, false);
+                    gameManager?.EnterLobby(GetPlayerName());
+                    gameManager?.JoinParty(code.Trim());
+                }
+                else if (field == playerNameField)
+                {
+                    SavePlayerName();
+                    field.Blur();
+                }
+
+                evt.StopPropagation();
+            });
+        }
+
+        private void FocusPlayerNameFieldAtEnd()
+        {
+            if (playerNameField == null) return;
+
+            playerNameField.Focus();
+            int length = playerNameField.value != null ? playerNameField.value.Length : 0;
+            if (playerNameField.textSelection != null)
+            {
+                playerNameField.textSelection.selectIndex = length;
+                playerNameField.textSelection.cursorIndex = length;
+            }
+        }
+
+        private void SetupGameDropdown()
+        {
+            MiniGameDescriptor[] games = GameCatalog.GetLobbyGames();
+            lobbyGames.Clear();
+            for (int i = 0; i < games.Length; i++)
+            {
+                lobbyGames.Add(games[i]);
+            }
+
+            SetGameListOpen(false);
+        }
+
+        private void SetGameListOpen(bool open)
+        {
+            gameListOpen = open;
+            Show(gameListPopup, open);
+            gameSelectButton?.EnableInClassList("is-open", open);
+        }
+
+        private void SyncGameUi(PartySessionState session)
+        {
+            MiniGameDescriptor selected = GameCatalog.FindById(session.SelectedGameId);
+            if (gameNameLabel != null) gameNameLabel.text = selected.DisplayName;
+
+            if (gameIcon != null)
+            {
+                gameIcon.EnableInClassList("is-rcsprint",
+                    selected.GameId == GameCatalog.RCSprintId);
+            }
+
+            for (int i = 0; i < gameChoiceButtons.Count; i++)
+            {
+                if (i >= lobbyGames.Count)
+                {
+                    Show(gameChoiceButtons[i], false);
+                    continue;
+                }
+
+                MiniGameDescriptor d = lobbyGames[i];
+                Button button = gameChoiceButtons[i];
+                Label label = button.Q<Label>("GameChoiceLabel" + i);
+                if (label != null) label.text = d.DisplayName;
+                button.EnableInClassList("is-selected", d.GameId == selected.GameId);
+
+                // Per-game icon inside each choice row.
+                VisualElement icon = button.Q<VisualElement>(className: "game-icon");
+                if (icon != null)
+                {
+                    icon.EnableInClassList("is-rcsprint", d.GameId == GameCatalog.RCSprintId);
+                }
+            }
+        }
+
+        private void CopyRoomCodeToClipboard()
+        {
+            if (gameManager == null) return;
+            PartySessionState session = gameManager.Session;
+            if (!session.IsInRoom) return;
+
+            PlayClick();
+            string code = session.RoomCode;
+            GUIUtility.systemCopyBuffer = code;
+
+            // Brief "Copied" feedback, then restore the code text.
+            if (roomCodeLabel != null) roomCodeLabel.text = "Copied";
+            roomCodeButton?.AddToClassList("is-copied");
+            copiedFeedbackUntil = Time.unscaledTime + 1.1f;
+        }
+
+        private void BindSandboxControls()
+        {
+            if (rcControlsHost == null) return;
+
+            rcControlsHost.Clear();
+            VisualTreeAsset template = Resources.Load<VisualTreeAsset>(ControlsResourceName);
+            if (template == null) return;
+
+            TemplateContainer instance = template.Instantiate();
+            instance.AddToClassList("rc-controls-template");
+            rcControlsHost.Add(instance);
+            rcControlsView = new RCCarControlsView(instance);
+            rcControlsView.SetVisible(false);
+            lastSandboxSafeArea = default;
+        }
+
+        private void UnbindSandboxControls()
+        {
+            if (rcControlsView != null)
+            {
+                rcControlsView.Dispose();
+                rcControlsView = null;
+            }
+
+            rcControlsHost?.Clear();
+        }
+
+        private void ApplySandboxSafeArea(bool force)
+        {
+            if (sandboxScreen == null) return;
+            Rect safeArea = Screen.safeArea;
+            if (!force && safeArea == lastSandboxSafeArea &&
+                Screen.width == lastSandboxScreenWidth && Screen.height == lastSandboxScreenHeight)
+            {
+                return;
+            }
+
+            lastSandboxSafeArea = safeArea;
+            lastSandboxScreenWidth = Screen.width;
+            lastSandboxScreenHeight = Screen.height;
+            SafeAreaPadding padding = SafeAreaLayout.Calculate(safeArea, Screen.width, Screen.height,
+                sandboxScreen.resolvedStyle.width, sandboxScreen.resolvedStyle.height);
+            sandboxScreen.style.paddingLeft = Mathf.Max(18f, padding.Left);
+            sandboxScreen.style.paddingRight = Mathf.Max(18f, padding.Right);
+            sandboxScreen.style.paddingTop = Mathf.Max(20f, padding.Top);
+            sandboxScreen.style.paddingBottom = Mathf.Max(18f, padding.Bottom);
         }
 
         private void Update()
         {
             if (gameManager == null) return;
 
+            // Restore the room code after the brief "Copied" feedback.
+            if (copiedFeedbackUntil > 0f && Time.unscaledTime >= copiedFeedbackUntil)
+            {
+                copiedFeedbackUntil = 0f;
+                roomCodeButton?.RemoveFromClassList("is-copied");
+                if (roomCodeLabel != null && gameManager.Session.IsInRoom)
+                {
+                    roomCodeLabel.text = gameManager.Session.RoomCode;
+                }
+            }
+
             if (gameManager.CurrentState == MatchState.Aligning)
             {
                 UpdateScanningUi();
+                return;
+            }
+
+            if (gameManager.CurrentState == MatchState.Sandbox)
+            {
+                ApplySandboxSafeArea(false);
+                rcControlsView?.Poll();
+
+                if (sandboxHost == null)
+                {
+                    sandboxHost = FindAnyObjectByType<ARParty.Games.RCSprint.RCSprintSandboxHost>();
+                }
+
+                if (sandboxHost != null)
+                {
+                    if (sandboxSpeedLabel != null)
+                    {
+                        sandboxSpeedLabel.text = sandboxHost.SpeedMetresPerSecond.ToString("0.0");
+                    }
+
+                    Show(sandboxFinishedLabel, sandboxHost.Finished);
+                }
+
                 return;
             }
 
@@ -320,15 +611,29 @@ namespace ARParty.Core.UI
 
         private void HandleStateChanged(MatchState state)
         {
-            Show(backdrop, state == MatchState.Home || state == MatchState.Lobby || state == MatchState.Results);
+            Show(backdrop, state == MatchState.Home || state == MatchState.Lobby || state == MatchState.Results || state == MatchState.Sandbox);
             Show(homeScreen, state == MatchState.Home);
             Show(lobbyScreen, state == MatchState.Lobby);
             Show(scanScreen, state == MatchState.Aligning);
             Show(countdownScreen, state == MatchState.Countdown);
             Show(hudScreen, state == MatchState.Playing || state == MatchState.Fever);
             Show(resultsScreen, state == MatchState.Results);
+            Show(sandboxScreen, state == MatchState.Sandbox);
 
             if (state != MatchState.Home) Show(joinCodePopup, false);
+
+            bool inSandbox = state == MatchState.Sandbox;
+            rcControlsView?.SetVisible(inSandbox);
+            if (inSandbox)
+            {
+                ApplySandboxSafeArea(true);
+                sandboxHost = null;
+                Show(sandboxFinishedLabel, false);
+            }
+            else
+            {
+                sandboxHost = null;
+            }
 
             if (state == MatchState.Aligning)
             {
@@ -421,6 +726,8 @@ namespace ARParty.Core.UI
             Show(countdownScreen, screenName == "countdown");
             Show(hudScreen, screenName == "hud");
             Show(resultsScreen, screenName == "results");
+            Show(sandboxScreen, screenName == "sandbox");
+            rcControlsView?.SetVisible(screenName == "sandbox");
 
             if (screenName == "lobby")
             {
@@ -429,6 +736,10 @@ namespace ARParty.Core.UI
             else if (screenName == "hud")
             {
                 PopulateSampleHud();
+            }
+            else if (screenName == "sandbox")
+            {
+                ApplySandboxSafeArea(true);
             }
         }
 
@@ -471,6 +782,13 @@ namespace ARParty.Core.UI
                     playersRowsContainer.Add(CreatePlayerRow(p.DisplayName, p.IsHost, p.IsAligned));
                 }
             }
+
+            bool canControlLobby = session.IsHost;
+            SyncGameUi(session);
+            gameSelectButton?.SetEnabled(canControlLobby);
+            startGameButton?.SetEnabled(canControlLobby);
+            if (!canControlLobby) SetGameListOpen(false);
+            Show(gamePermissionHint, !canControlLobby);
         }
 
         private static VisualElement CreatePlayerRow(string displayName, bool isHost, bool isReady)

@@ -10,9 +10,14 @@ namespace ARParty.Core.GameFlow
         public string Tagline;
         public string PlayerRange;
         public int RoundSeconds;
+        /// <summary>True when the game can be selected in the lobby (including clearly labelled TEST entries).</summary>
         public bool IsAvailable;
+        /// <summary>True for a technical test entry that is not yet a normal production game.</summary>
+        public bool IsTestOnly;
 
-        public MiniGameDescriptor(string gameId, string displayName, string tagline, string playerRange, int roundSeconds, bool isAvailable)
+        public bool IsProductionReady => IsAvailable && !IsTestOnly;
+
+        public MiniGameDescriptor(string gameId, string displayName, string tagline, string playerRange, int roundSeconds, bool isAvailable, bool isTestOnly = false)
         {
             GameId = gameId;
             DisplayName = displayName;
@@ -20,16 +25,19 @@ namespace ARParty.Core.GameFlow
             PlayerRange = playerRange;
             RoundSeconds = roundSeconds;
             IsAvailable = isAvailable;
+            IsTestOnly = isTestOnly;
         }
     }
 
     public static class GameCatalog
     {
         public const string BubbleRainId = "bubble_rain";
+        public const string RCSprintId = "rc_sprint";
         public const string TreasureHuntId = "treasure_hunt";
         public const string HotBombId = "hot_bomb";
         public const string ZoneControlId = "zone_control";
 
+        /// <summary>Full catalogue, including future games that are hidden from the lobby selector.</summary>
         public static MiniGameDescriptor[] GetGames()
         {
             return new[]
@@ -41,6 +49,14 @@ namespace ARParty.Core.GameFlow
                     "1-6 players",
                     90,
                     true),
+                new MiniGameDescriptor(
+                    RCSprintId,
+                    "RC Sprint",
+                    "Drive a tiny RC car through an AR sprint course.",
+                    "1-2 players",
+                    75,
+                    true,
+                    false),
                 new MiniGameDescriptor(
                     TreasureHuntId,
                     "Treasure Hunt",
@@ -63,6 +79,26 @@ namespace ARParty.Core.GameFlow
                     90,
                     false)
             };
+        }
+
+        /// <summary>Games shown in the lobby dropdown: playable titles plus labelled test entries.</summary>
+        public static MiniGameDescriptor[] GetLobbyGames()
+        {
+            MiniGameDescriptor[] all = GetGames();
+            int count = 0;
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i].IsAvailable) count++;
+            }
+
+            var visible = new MiniGameDescriptor[count];
+            int write = 0;
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i].IsAvailable) visible[write++] = all[i];
+            }
+
+            return visible;
         }
 
         public static MiniGameDescriptor FindById(string gameId)

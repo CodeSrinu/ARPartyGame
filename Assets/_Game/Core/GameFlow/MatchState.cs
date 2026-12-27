@@ -8,6 +8,7 @@ namespace ARParty.Core.GameFlow
         Countdown = 3,
         Playing = 4,
         Fever = 5,
-        Results = 6
+        Results = 6,
+        Sandbox = 7
     }
 }

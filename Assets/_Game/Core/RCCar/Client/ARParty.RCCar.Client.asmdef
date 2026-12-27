@@ -1,0 +1,6 @@
+{
+  "name": "ARParty.RCCar.Client",
+  "rootNamespace": "ARParty.RCCar.Client",
+  "references": ["ARParty.RCCar.Sim", "Unity.InputSystem"],
+  "autoReferenced": true
+}

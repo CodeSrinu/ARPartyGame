@@ -165,10 +165,55 @@ namespace ARParty.Core.GameFlow
             feedbackService?.PlayClick();
         }
 
-        public void SelectGame(string gameId)
+        public bool SelectGame(string gameId)
         {
-            Session.SelectGame(gameId);
-            feedbackService?.PlayClick();
+            bool selected = Session.SelectGame(gameId);
+            if (selected) feedbackService?.PlayClick();
+            return selected;
+        }
+
+        /// <summary>
+        /// Orientation policy (AGENTS.md): gameplay states use the selected game's allowed
+        /// orientations; every other platform state is portrait only. Called from SetState
+        /// so every transition — including scan, results and guest paths — stays consistent.
+        /// </summary>
+        private void ApplyOrientationForState(MatchState state)
+        {
+            bool inGameplay = state == MatchState.Countdown ||
+                              state == MatchState.Playing ||
+                              state == MatchState.Fever ||
+                              state == MatchState.Sandbox;
+            GameOrientationPolicy.Apply(inGameplay
+                ? GameOrientationPolicy.GetAllowed(Session.SelectedGameId)
+                : GameOrientationPolicy.PlatformDefault);
+        }
+
+        /// <summary>
+        /// Starts the game chosen in the lobby. Bubble Rain runs the normal countdown; a
+        /// test-only entry (RC Sprint until the race is ready) opens the labelled test sandbox.
+        /// </summary>
+        public bool StartSelectedGame()
+        {
+            if (!Session.IsHost) return false;
+
+            MiniGameDescriptor selected = GameCatalog.FindById(Session.SelectedGameId);
+            if (!selected.IsAvailable) return false;
+
+            if (!HasScannedRoom)
+            {
+                BeginRoomScanOnly();
+                return true;
+            }
+
+            // RC Sprint is the single-player driving experience until the full race is P3.
+            if (selected.GameId == GameCatalog.RCSprintId)
+            {
+                BeginTestSandbox();
+                return true;
+            }
+
+            BeginCountdown();
+            return true;
         }
 
         public void StartAlignmentFlow()
@@ -205,6 +250,13 @@ namespace ARParty.Core.GameFlow
 
         public void BeginCountdown()
         {
+            MiniGameDescriptor selected = GameCatalog.FindById(Session.SelectedGameId);
+            if (selected.GameId == GameCatalog.RCSprintId)
+            {
+                BeginTestSandbox();
+                return;
+            }
+
             LocalScore = 0;
             LocalCombo = 0;
             feverTriggered = false;
@@ -216,11 +268,55 @@ namespace ARParty.Core.GameFlow
             SetState(MatchState.Countdown);
         }
 
+        private GameObject activeSandboxHost;
+
+        private void BeginTestSandbox()
+        {
+            LocalScore = 0;
+            LocalCombo = 0;
+            feverTriggered = false;
+            roomScanner?.LockScan();
+            Session.ResetScores();
+            TimeRemaining = 0f;
+            OnScoreOrComboChanged?.Invoke(LocalScore, LocalCombo);
+            OnTimerChanged?.Invoke(TimeRemaining);
+            StartRCSprintSandbox();
+            SetState(MatchState.Sandbox);
+        }
+
+        /// <summary>
+        /// Create the RC Sprint sandbox world at runtime. Assets are loaded from the
+        /// RCSprint Resources folder so no scene edit is required.
+        /// </summary>
+        private void StartRCSprintSandbox()
+        {
+            StopRCSprintSandbox();
+            var host = new GameObject("RCSprint_SandboxHost");
+            var sandboxHost = host.AddComponent<ARParty.Games.RCSprint.RCSprintSandboxHost>();
+            sandboxHost.ConfigureFromResources();
+            activeSandboxHost = host;
+        }
+
+        private void StopRCSprintSandbox()
+        {
+            if (activeSandboxHost != null)
+            {
+                if (Application.isPlaying) Destroy(activeSandboxHost);
+                else DestroyImmediate(activeSandboxHost);
+                activeSandboxHost = null;
+            }
+        }
+
         public void ReturnToLobby()
         {
             if (CurrentState == MatchState.Playing || CurrentState == MatchState.Fever)
             {
                 activeMiniGame?.EndRound();
+            }
+
+            if (CurrentState == MatchState.Sandbox)
+            {
+                StopRCSprintSandbox();
             }
 
             originProvider?.ResetAlignment();
@@ -233,6 +329,11 @@ namespace ARParty.Core.GameFlow
             if (CurrentState == MatchState.Playing || CurrentState == MatchState.Fever)
             {
                 activeMiniGame?.EndRound();
+            }
+
+            if (CurrentState == MatchState.Sandbox)
+            {
+                StopRCSprintSandbox();
             }
 
             Session.LeaveRoom();
@@ -293,6 +394,7 @@ namespace ARParty.Core.GameFlow
         private void SetState(MatchState next)
         {
             CurrentState = next;
+            ApplyOrientationForState(next);
             OnStateChanged?.Invoke(next);
         }
     }
