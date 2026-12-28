@@ -107,3 +107,75 @@ No new failures recorded by this workflow setup.
 - Root cause: a previous PlayMode run left the Editor in Play Mode.
 - Fix: `unity command editor.playmode stop`, then clear the console and rerun.
 - Prevention: after a failed/cancelled async test run, check `unity status` and stop play mode before rerunning.
+
+## Android build ignores runtime Screen.orientation (RC Sprint stays portrait)
+
+- **Symptom:** on device the RC Sprint sandbox stayed in portrait and the HUD looked squeezed/overlapping.
+- **Cause:** `ProjectSettings/ProjectSettings.asset` had `defaultScreenOrientation: 0` (`Portrait`), which makes
+  Unity generate `android:screenOrientation="portrait"` in the APK manifest. The activity is locked, so
+  `GameOrientationPolicy.Apply()` (`Screen.orientation = ScreenOrientation.LandscapeLeft`) had no effect.
+- **Fix:** `PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation` (plus the per-direction
+  `allowedAutorotateTo*` flags); verify with `aapt2 dump xmltree --file AndroidManifest.xml <apk> | grep screenOrientation`
+  → expect `13` (`fullUser`). Runtime `Screen.orientation` then drives the per-state rotation.
+- **Also fixed at the same time:** `.rcs-top-bar` used a flex row with fixed 148 px corner blocks around the
+  speed pill, so a narrow (portrait) panel made the pill overlap the camera button. The pill now lives on its
+  own absolutely centred full-width layer (`.rcs-top-center`).
+
+## Editor Game View size leaks into PlayMode tests and safe-area math
+
+- **Symptom:** a PlayMode lobby test fails only after capturing a landscape screenshot; `Screen.width` is 2160
+  while `Screen.safeArea` still reports the previous portrait rect, producing a huge side padding.
+- **Cause:** the Game View size is Editor state. Changing it to 1920×1080 for the HUD capture persists across
+  test runs, and `Screen.safeArea` lags one resolution change.
+- **Fix:** restore the Game View to "Mobile (1080:1920 Aspect)" (index 7 in `GameViewSizes`) before running
+  tests, and call `ApplySandboxSafeArea(true)` to re-evaluate padding after a size change.
+
+## 2026-12-28 — RC Sprint AR placement checkpoint
+
+- **Assembly boundary:** `ARParty.Games.RCSprint` could not see `RoomPlaneScanner` or AR Foundation types. Fixed by adding `Assets/_Game/Core/AR/ARParty.Core.AR.asmdef` (`Unity.XR.ARFoundation`, `Unity.XR.ARSubsystems`, `Unity.XR.CoreUtils`) and referencing it plus AR Foundation from the RCSprint asmdef.
+- **Bubble Rain cursor lock:** `FindClosestHitBubble` added `AimHitRadius * 0.75f` (~0.21 m) on top of the bubble's 0.17 m visual radius, so the crosshair locked ~0.38 m off-centre in empty space. Replaced with an exact visible-sphere test, removed stale aimed references on pop/clear, and reduced spawn density in `DefaultBubbleRainConfig.asset`.
+- **Join validation:** `PartySessionState.TryJoinLocalRoom` previously accepted any 5-character code and fabricated a lobby. It now validates the code alphabet and requires a room registered by `HostLocalRoom` in this process; unknown/closed rooms are rejected with an explicit status message. This is still a local placeholder — there is no cross-device transport.
+- **AR placement:** `RCSprintSandboxHost` now starts in floor-placement mode on AR-capable devices, anchors the course with `ARAnchorManager.AttachAnchor` (or a fallback transform), parents the course under the anchor, isolates it on layer 31 so the AR camera keeps the real background, and pauses safely on tracking loss. `CourseVisualBuilder` overlay mode draws start/finish markings, lanes and obstacles only.
+- **Verification:** `unity recompile` → 0 errors. EditMode: 47/47 passed. PlayMode: 34/34 passed (includes new join, bubble-aim and AR sandbox tests). Device checks for AR scanning quality, landscape rotation and real-floor placement remain NEEDS-DEVICE.
+
+## 2026-12-28 — Place Car blocked / HUD polish checkpoint
+
+- **Place Car button dead on phone:** the full-screen `RCCarControlsHost`/`.rc-controls-template` stayed above the placement overlay and kept `picking-mode: Position`; `RCCarControlsView.SetVisible(false)` only suspended input, it did not hide the visuals. Fixed by setting `picking-mode="Ignore"` on the host and template root, reordering the placement/menu overlays above the controls, and hiding the controls host with `Show(rcControlsHost, controlsVisible)` until placement succeeds.
+- **Placement reliability:** removed the pre-placement `LockScan()` from `GameManager.BeginTestSandbox` so AR plane trackables stay alive for the placement reticle; `ConfirmPlacement` now rejects invalid/duplicate taps with a visible hint, logs anchor creation, wraps anchor/sandbox startup in try/catch, and never starts two sandboxes.
+- **Placement preview:** replaced the opaque green disc with a pulsing outline footprint + ring + heading chevron (LineRenderer, transparent), hidden immediately during driving.
+- **Scan/HUD polish:** softened the ARScanGrid shader/material (thin lines, low alpha, slower pulse); enlarged steering wheel/pedals; larger speed pill; top-right buttons moved into a compact pause menu (Reposition Course, Restart Car, Camera View) with Back kept top-left; camera row label follows the actual mode.
+- **Start-page emblem:** `.emblem-wrap` is now a fixed relative stage with the emblem absolutely centred (removed the drop-shadow filter); verified with `Temp/UIReview/home_after.png`.
+- **Verification:** `unity recompile` 0 errors; EditMode 47/47 passed; PlayMode 35/35 passed (new `RCSprintDrivingHudSeparatesMenuAndPlacementControls`); new dev APK build queued as `Builds/ARPartyGame_M5_Dev.apk`.
+
+## 2026-12-28 — RC free-drive reliability checkpoint (phone findings)
+
+- **Touch input never reached the motor:** the sandbox created its own `RCCarInputRouter` while the UI `RCCarControlsView` owned a separate router, so only keyboard drove the car. Fixed by having the controller bind `rcControlsView.Router` into `RCSprintSandboxHost.SetInputRouter` (before `Start` and again on resolve); the sandbox now shares the live touch router.
+- **Car floated / sat at world origin:** `RCSprintSandbox` passed course-local `startPosition` as a WORLD position to `VehicleFactory`, so the car spawned at world (0,0,0) instead of under the AR anchor. Fixed by converting start pose through `Root.transform.TransformPoint/rotation` and computing the solo-bounds rect in world space (only used by the virtual race fallback).
+- **Model height:** `RCCarVisual` now measures the model's lowest renderer bound and offsets the visual so tyres rest exactly on the physics ground/floor plane. Regression test asserts min renderer Y equals the anchor floor height.
+- **Steering reversed:** fixed wheel drag sign (`wheelStartAngle + delta` in y-down panel coords) so clockwise drag gives positive wheel angle, which is positive yaw/steer-right in the motor. New EditMode test `ClockwiseWheelDragSteersRight`.
+- **AR free-drive:** AR mode no longer creates/uses a chase camera or layer-mask trick; it renders directly through the tracked AR camera at the anchor pose. Race template (obstacles, finish, markings, solo bounds) is disabled only for AR free-drive and preserved for later milestones. A 6x6 m zero-friction invisible ground slab keeps the car supported.
+- **Scan visuals persisted:** `ConfirmPlacement` now calls `RoomPlaneScanner.LockScan()` after anchoring, hiding planes/point cloud; `BeginPlacementTracking` re-enables only for placement/recalibrate.
+- **Repeated enter/exit leak/errors:** sandbox host is now parented to the GameManager (destroyed with the platform scene, not the boot scene), host cleanup disables scanning and releases anchors; 10-cycle PlayMode test verifies no host/world/camera/audio-listener leaks.
+- **Verification:** recompile 0 errors; EditMode 48/48; PlayMode 37/37; new dev APK `Builds/ARPartyGame_M6_Dev.apk`.
+
+## 2026-12-28 — RC free-drive reliability follow-up (M7)
+
+- **Held pedals dropped every frame:** `ARPartyUIToolkitController.Update` called `rcControlsView.SetVisible(true)` every frame, and `SetVisible` always called `Resume()`, which cleared held touch pointers. `Resume()` is now a no-op while already active; it only clears stale pointers when returning from a suspended state. Covered by EditMode `ResumeWhileAlreadyActiveKeepsHeldTouchAcrossFrames` (12 frames of held gas + steer) and PlayMode `RepeatedVisibleUpdatesPreserveHeldTouchUntilSuspended`.
+- **Motor audio verification:** `RCSprint_MotorLoop` loads from `Resources` and plays through a 2D `AudioSource` (`spatialBlend == 0`) so it stays audible if the phone moves away from the car. PlayMode test `MotorAudioLoadsPlaysDuringAccelerationAndStaysAudible` asserts clip data, acceleration, playing state and non-zero volume.
+- **Switching games:** added PlayMode `BubbleRainAndRCSprintSwitchBackAndForthWithoutErrors` — 3 full Bubble Rain ↔ RC Sprint cycles with no residual host/world, camera or AudioListener leaks. `RCSprintSandboxHost` cleanup unbinds the simulation, stops input and disables plane tracking.
+- **Floor placement / ARCore limitations:** placement rejects vertical planes and planes classified as Table/Couch/Seat/elevated; only horizontal-up surfaces near the lowest detected height are candidates. ARCore often reports `PlaneClassifications.None` on devices without classification support, so the user-confirmed preview is still the source of truth, and a table can briefly look like a floor if it is the only surface detected. Anchor drift uses ARCore tracking; drift is expected to self-correct as ARCore updates the anchor.
+- **Landscape HUD verified:** captured `Temp/UIReview/sandbox_hud_landscape3.png` at 1918×922 with height-matched panel scaling — 300 px logical steering wheel, readable speed pill, 106×154 logical pedals, corner navigation menus inside panel safe area. Game View restored to portrait 1080×1920 before tests (a leftover landscape Game View size made the lobby dropdown tap test fail due to stale layout; clearing it fixed the test).
+- **Android logs:** inspected device `0015935AT001973` app PID logs read-only; no confirmed Unity exception in the captured window. Bluetooth GATT 133 warnings are unrelated system noise. Device validation of floor contact/touch remains pending.
+- **Verification:** recompile 0 errors (0 warnings after test-only warning clean); EditMode 49/49; PlayMode 40/40. `Builds/ARPartyGame_M7_Dev.apk` built (203 MB, development APK, debuggable=true, screenOrientation=13, sha256 c09242a0117fa2d5...).
+
+
+## Stationary RC car, depth crash mitigation, floor anchoring, lobby header (M8)
+
+- **CONFIRMED root cause of the stationary RC car:** `ProjectSettings/DynamicsManager.asset` had `m_SimulationMode: 2` (`SimulationMode.Script`). `SimWorld.FixedUpdate` only advances `SimTick` and never calls `Physics.Simulate`, so in Script mode the Rigidbody never integrated. Steering, motor sound and UI input all worked while position stayed fixed. Fixed to `m_SimulationMode: 0` (`SimulationMode.FixedUpdate`) so Unity auto-simulates after FixedUpdate. Added PlayMode `HeldGasMovesArAnchoredCarWithAutoPhysicsAndVisualFollows`, which asserts the project setting is FixedUpdate, holds gas through real `SimWorld` ticks and checks >0.12 m displacement along the anchor forward, grounding, non-kinematic Rigidbody, visual following the body within 2 mm, and body height staying within 8 cm of the anchor floor.
+- **ARCore depth crash:** the owner reported a SIGSEGV on thread `ms_depth` in `libarcore_c.so`; the retrieved device crash buffer only contained older unrelated entries, so the crash was NOT reproduced and is not claimed to explain the stationary car. Flat-floor free driving does not use depth, so `AROcclusionManager` is now disabled in `Platform.unity` and `PlatformSceneBuilder`, with all depth modes set to Disabled. `RoomPlaneScanner.DisableDepthProviders()` enforces the same state at runtime and `RefreshCapabilities()` no longer reports depth support. Plane detection and anchor placement continue via ARCore planes.
+- **Floor placement and coordinate conversion:** added PlayMode assertions that the AR free-drive ground collider top equals the anchor Y (within 2 mm), the car spawns at the anchor world pose, its forward matches the rotated anchor forward, displacement follows the rotated anchor forward (45-degree anchor case), the visual follows the body, and the tyres remain within 3 cm of the floor height after settling. Wall/elevated-surface rejection remains covered by `FloorPlacementMathTests`; these transforms and contact checks are Editor tests and still require final phone verification on real floors.
+- **Lobby header:** removed the Share text label and kept a 44x44 icon-only share button with a 20x20 icon; the Lobby title is absolutely centered in the header independent of side actions; room-code pill min-width/padding were tightened so the title and right-side actions no longer overlap on a 390-wide panel. Added PlayMode `LobbyTitleCentersOnScreenAndShareIconHasTouchTarget` and updated the share-copy test. Verified portrait screenshot `Temp/UIReview/lobby_after4.png`.
+- **UI regression note:** USS changes made on disk while Play Mode is running may not reload until Play Mode is restarted or assets refresh; the initial lobby capture showed stale styles until Play Mode restarted.
+- **Landscape HUD re-verified:** captured `Temp/UIReview/sandbox_hud_landscape4.png` (1920x1080) after the header changes; wheel 300 logical px, pedals 106x154, speed pill and corner buttons remain readable and inside safe area.
+- **Verification:** `unity recompile` 0 errors; EditMode 49/49; PlayMode 42/42. New dev APK: `Builds/ARPartyGame_M8_Dev.apk` (M7 and all earlier APKs preserved).
+- **Remaining phone-only checks:** install M8, hold gas and confirm the car drives away, rests on a real floor without float, survives anchor drift/tracking loss, motors remain audible, and repeated enter/exit works on device. Depth-crash fix needs device soak confirmation.

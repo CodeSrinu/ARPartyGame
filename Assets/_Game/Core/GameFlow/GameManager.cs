@@ -78,8 +78,19 @@ namespace ARParty.Core.GameFlow
             SetState(MatchState.Home);
         }
 
+        private bool pendingLandscapeAutoRotation;
+
         private void Update()
         {
+            // Landscape-only games rotate to landscape immediately on entry (see
+            // GameOrientationPolicy), then switch back to AutoRotation as soon as the
+            // device is physically landscape so the user can flip between both directions.
+            if (pendingLandscapeAutoRotation && !Application.isEditor && Screen.width > Screen.height)
+            {
+                pendingLandscapeAutoRotation = false;
+                Screen.orientation = ScreenOrientation.AutoRotation;
+            }
+
             if (CurrentState != MatchState.Countdown &&
                 CurrentState != MatchState.Playing &&
                 CurrentState != MatchState.Fever)
@@ -159,10 +170,16 @@ namespace ARParty.Core.GameFlow
             SetState(MatchState.Lobby);
         }
 
-        public void JoinParty(string roomCode)
+        /// <summary>
+        /// Attempts to join a live room. Returns false (and leaves the current state alone)
+        /// when the code does not match a real, available session — no fake joins.
+        /// </summary>
+        public bool JoinParty(string roomCode)
         {
-            Session.TryJoinLocalRoom(roomCode);
-            feedbackService?.PlayClick();
+            bool joined = Session.TryJoinLocalRoom(roomCode);
+            if (joined) feedbackService?.PlayClick();
+            else feedbackService?.PlayBuzzer();
+            return joined;
         }
 
         public bool SelectGame(string gameId)
@@ -183,9 +200,13 @@ namespace ARParty.Core.GameFlow
                               state == MatchState.Playing ||
                               state == MatchState.Fever ||
                               state == MatchState.Sandbox;
-            GameOrientationPolicy.Apply(inGameplay
+            DeviceOrientationFlags allowed = inGameplay
                 ? GameOrientationPolicy.GetAllowed(Session.SelectedGameId)
-                : GameOrientationPolicy.PlatformDefault);
+                : GameOrientationPolicy.PlatformDefault;
+            GameOrientationPolicy.Apply(allowed);
+            pendingLandscapeAutoRotation =
+                (allowed & DeviceOrientationFlags.Portrait) == 0 &&
+                (allowed & (DeviceOrientationFlags.LandscapeLeft | DeviceOrientationFlags.LandscapeRight)) != 0;
         }
 
         /// <summary>
@@ -275,7 +296,9 @@ namespace ARParty.Core.GameFlow
             LocalScore = 0;
             LocalCombo = 0;
             feverTriggered = false;
-            roomScanner?.LockScan();
+            // RC Sprint's host decides whether AR placement or the virtual fallback runs, and
+            // keeps plane tracking alive until the course is anchored. Locking here would
+            // destroy the plane trackables the placement preview needs.
             Session.ResetScores();
             TimeRemaining = 0f;
             OnScoreOrComboChanged?.Invoke(LocalScore, LocalCombo);
@@ -292,6 +315,9 @@ namespace ARParty.Core.GameFlow
         {
             StopRCSprintSandbox();
             var host = new GameObject("RCSprint_SandboxHost");
+            // Parent to the GameManager so the sandbox is destroyed with the platform scene
+            // and never leaks into the active boot scene during repeated enter/exit cycles.
+            host.transform.SetParent(transform, false);
             var sandboxHost = host.AddComponent<ARParty.Games.RCSprint.RCSprintSandboxHost>();
             sandboxHost.ConfigureFromResources();
             activeSandboxHost = host;

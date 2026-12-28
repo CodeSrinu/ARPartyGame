@@ -8,6 +8,7 @@ namespace ARParty.Core.GameFlow
     /// Local session & lobby state model for the platform shell.
     /// Room hosting/joining currently runs locally as a clean stub; M2 connects Unity Multiplayer Services + NGO here.
     /// </summary>
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public sealed class PartySessionState
     {
         private const string CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -47,11 +48,38 @@ namespace ARParty.Core.GameFlow
             OnSessionChanged?.Invoke();
         }
 
+        /// <summary>
+        /// Registry of rooms hosted by this process. Until online multiplayer ships there is
+        /// no remote session service, so an unknown code is not a room — joining validates
+        /// against this registry instead of silently creating a fake session.
+        /// </summary>
+        private sealed class HostedRoom
+        {
+            public string HostName;
+            public string GameId;
+            public int PlayerCount;
+        }
+
+        private static readonly Dictionary<string, HostedRoom> HostedRooms =
+            new Dictionary<string, HostedRoom>(StringComparer.Ordinal);
+
+        private string hostedRoomCode;
+
+        public static int LiveRoomCount => HostedRooms.Count;
+
         public void HostLocalRoom()
         {
-            RoomCode = GenerateRoomCode();
+            UnregisterHostedRoom();
+            RoomCode = GenerateUniqueRoomCode();
             IsHost = true;
-            StatusMessage = $"Room {RoomCode} created (local preview until M2 networking)";
+            hostedRoomCode = RoomCode;
+            HostedRooms[RoomCode] = new HostedRoom
+            {
+                HostName = LocalPlayerName,
+                GameId = SelectedGameId,
+                PlayerCount = 1
+            };
+            StatusMessage = $"Room {RoomCode} created";
             players.Clear();
             players.Add(new PlayerEntry
             {
@@ -64,6 +92,24 @@ namespace ARParty.Core.GameFlow
             OnSessionChanged?.Invoke();
         }
 
+        /// <summary>True when a room code is syntactically valid (5 characters from the code alphabet).</summary>
+        public static bool IsValidRoomCodeFormat(string rawCode)
+        {
+            if (string.IsNullOrEmpty(rawCode)) return false;
+            string code = rawCode.Trim().ToUpperInvariant();
+            if (code.Length != RoomCodeLength) return false;
+            for (int i = 0; i < code.Length; i++)
+            {
+                if (CodeAlphabet.IndexOf(code[i]) < 0) return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Joins a live room. This is a local placeholder until M2 networking: rooms exist
+        /// only while a host on this device has them open. Unknown codes are rejected with
+        /// clear feedback instead of producing a fake successful join.
+        /// </summary>
         public bool TryJoinLocalRoom(string rawCode)
         {
             string code = (rawCode ?? string.Empty).Trim().ToUpperInvariant();
@@ -74,9 +120,32 @@ namespace ARParty.Core.GameFlow
                 return false;
             }
 
+            if (!IsValidRoomCodeFormat(code))
+            {
+                StatusMessage = "That code has characters a room code cannot contain";
+                OnSessionChanged?.Invoke();
+                return false;
+            }
+
+            if (!HostedRooms.TryGetValue(code, out HostedRoom room))
+            {
+                StatusMessage = $"Room {code} not found — check the code on the host's screen";
+                OnSessionChanged?.Invoke();
+                return false;
+            }
+
+            if (room.PlayerCount >= MaxPlayers)
+            {
+                StatusMessage = $"Room {code} is full";
+                OnSessionChanged?.Invoke();
+                return false;
+            }
+
+            UnregisterHostedRoom();
             RoomCode = code;
             IsHost = false;
-            StatusMessage = $"Joined {RoomCode} (local preview until M2 networking)";
+            room.PlayerCount++;
+            StatusMessage = $"Joined {RoomCode}";
             players.Clear();
             players.Add(new PlayerEntry
             {
@@ -89,7 +158,7 @@ namespace ARParty.Core.GameFlow
             players.Add(new PlayerEntry
             {
                 ClientId = 1,
-                DisplayName = "Host",
+                DisplayName = room.HostName,
                 Score = 0,
                 IsAligned = true,
                 IsHost = true
@@ -100,11 +169,29 @@ namespace ARParty.Core.GameFlow
 
         public void LeaveRoom()
         {
+            UnregisterHostedRoom();
             RoomCode = "";
             IsHost = false;
             StatusMessage = "";
             players.Clear();
             OnSessionChanged?.Invoke();
+        }
+
+        private void UnregisterHostedRoom()
+        {
+            if (string.IsNullOrEmpty(hostedRoomCode)) return;
+            HostedRooms.Remove(hostedRoomCode);
+            hostedRoomCode = null;
+        }
+
+        private static string GenerateUniqueRoomCode()
+        {
+            for (int attempt = 0; attempt < 32; attempt++)
+            {
+                string code = GenerateRoomCode();
+                if (!HostedRooms.ContainsKey(code)) return code;
+            }
+            return GenerateRoomCode();
         }
 
         public bool SelectGame(string gameId)

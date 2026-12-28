@@ -71,9 +71,12 @@ namespace ARParty.EditorTools
             arCameraGo.AddComponent<ARCameraManager>();
             arCameraGo.AddComponent<ARCameraBackground>();
             var occlusion = arCameraGo.AddComponent<AROcclusionManager>();
-            occlusion.requestedEnvironmentDepthMode = UnityEngine.XR.ARSubsystems.EnvironmentDepthMode.Medium;
+            // ARCore depth is not needed for flat-floor plane placement and can crash natively
+            // on some devices (libarcore_c.so ms_depth SIGSEGV). Keep all depth streams off.
+            occlusion.requestedEnvironmentDepthMode = UnityEngine.XR.ARSubsystems.EnvironmentDepthMode.Disabled;
             occlusion.requestedHumanStencilMode = UnityEngine.XR.ARSubsystems.HumanSegmentationStencilMode.Disabled;
             occlusion.requestedHumanDepthMode = UnityEngine.XR.ARSubsystems.HumanSegmentationDepthMode.Disabled;
+            occlusion.enabled = false;
             var poseDriver = arCameraGo.AddComponent<UnityEngine.InputSystem.XR.TrackedPoseDriver>();
             var posAction = new UnityEngine.InputSystem.InputAction("Position", binding: "<XRHMD>/centerEyePosition", expectedControlType: "Vector3");
             posAction.AddBinding("<HandheldARInputDevice>/devicePosition");

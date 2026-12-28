@@ -22,7 +22,7 @@ Compiled from player and developer discussions across **Reddit** (`r/AndroidGami
 
 ---
 
-## 2. Complete List of Eligible AR Party Game Ideas (22 Concepts)
+## 2. Complete List of Eligible AR Party Game Ideas (23 Concepts)
 
 Grouped by category so we can pick the right mix for the **ARParty** platform:
 
@@ -57,6 +57,12 @@ Grouped by category so we can pick the right mix for the **ARParty** platform:
 22. **AR Beat Sabers / Rhythm Ring** — Color-coded floating rings fly toward players on a beat; hit matching rings at the right second for streak multipliers.
 
 ---
+
+### E. Vehicle Games
+
+23. **AR Air Rally** *(Concept, name provisional)* — Players pilot miniature virtual planes or helicopters around a shared, bounded airspace. Fly through rings, collect checkpoints and tag opponents with clearly virtual projectiles. Start with a solo flight and ring course, then explore a short two-player match after shared alignment and networking are reliable. Keep players stationary or seated, show virtual boundaries and use simple altitude controls. Real-world obstacles and safe viewing space need separate validation. The aircraft would reuse platform anchoring and session services where appropriate, with its own flight controls and simulation.
+
+RC Sprint remains the current vehicle priority. AR Real Driving and OculAR are inspiration for placing drivable vehicles in the camera view. Any road-scale mode, aircraft combat and shared airspace are future explorations pending reliable floor placement and driving.
 
 ## 3. Top 10 Ranked Ideas for *ARParty* (Best Fit for Phones + Indie Scope)
 

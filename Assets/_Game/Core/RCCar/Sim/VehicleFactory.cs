@@ -37,6 +37,8 @@ namespace ARParty.RCCar.Sim
             var box = root.AddComponent<BoxCollider>();
             box.center = config.chassisCenterMetres;
             box.size = config.chassisSizeMetres;
+            // Default contact offsets are large relative to a 25 cm RC chassis.
+            box.contactOffset = 0.001f;
             box.sharedMaterial = chassisMaterial;
 
             var body = root.AddComponent<Rigidbody>();

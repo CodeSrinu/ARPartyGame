@@ -308,10 +308,7 @@ namespace ARParty.RCCar.Client
         {
             if (!IsInteractive || steerPointerId != evt.pointerId) return;
 
-            Vector2 center = WheelCenter();
-            float angle = AngleFromCenter(evt.position, center);
-            float delta = Mathf.DeltaAngle(pointerStartAngle, angle);
-            wheelAngle = Mathf.Clamp(wheelStartAngle - delta, -MaxWheelDegrees, MaxWheelDegrees);
+            wheelAngle = ComputeWheelAngle(wheelStartAngle, pointerStartAngle, evt.position, WheelCenter());
             ApplyWheelToRouter();
             RefreshVisuals(router.Sample(pollTick));
             evt.StopPropagation();
@@ -336,6 +333,19 @@ namespace ARParty.RCCar.Client
         {
             Rect bound = steerWheel.worldBound;
             return bound.center;
+        }
+
+        /// <summary>
+        /// Panel coordinates are y-down, so a clockwise finger drag increases atan2's angle.
+        /// Positive wheel angle means steer-right, matching the motor's positive yaw convention.
+        /// </summary>
+        public static float ComputeWheelAngle(float wheelStartAngle, float pointerStartAngle,
+            Vector2 pointerPosition, Vector2 center)
+        {
+            Vector2 local = pointerPosition - center;
+            float angle = Mathf.Atan2(local.y, local.x) * Mathf.Rad2Deg;
+            float delta = Mathf.DeltaAngle(pointerStartAngle, angle);
+            return Mathf.Clamp(wheelStartAngle + delta, -MaxWheelDegrees, MaxWheelDegrees);
         }
 
         private static float AngleFromCenter(Vector3 panelPosition, Vector2 center)

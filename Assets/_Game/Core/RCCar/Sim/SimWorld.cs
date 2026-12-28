@@ -24,6 +24,12 @@ namespace ARParty.RCCar.Sim
             tickable = target;
         }
 
+        /// <summary>Detach only the specified simulation, preserving any newer binding.</summary>
+        public void Unbind(ISimTickable target)
+        {
+            if (ReferenceEquals(tickable, target)) tickable = null;
+        }
+
         public void ResetTick()
         {
             Tick = 0;

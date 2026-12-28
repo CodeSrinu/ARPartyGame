@@ -89,3 +89,60 @@ Status values: `TODO`, `DOING`, `BLOCKED`, `NEEDS-DEVICE`, `DONE`.
 | D3 | Real metres (`S=1`) in the default physics scene at 50 Hz; no `SimUnits`, no local `PhysicsScene`, no S=10 test. | 27 Dec 2026 | Audit C1–C4 and G0 approval. |
 | D12 | `DriveCommand` throttle `[-1,1]` (negative brakes then reverses after stop delay); independent brake has priority; reset latched by input adapter. | 27 Dec 2026 | Audit C8; semantics implemented in `VehicleMotor` and covered by tests. |
 | Lateral model | Bounded lateral grip plus yaw-rate servo; ground `PhysicsMaterial` friction is zero so contact friction does not double-count custom grip. | 27 Dec 2026 | Audit C5; coasting test matches drag-brake config without hidden PhysX friction. |
+
+## M1–M3 wrap-up (overnight run, final)
+
+- **M1 complete**: lobby dropdown now in normal flow (no overlap), outside-tap closes it; Copy uses
+  `IClipboard` (Android JNI `ClipboardManager`) with Editor fallback; Share button uses `IShareService`
+  (`ACTION_SEND` + chooser) with a **room-code-only** message (deep link deferred); RC Sprint icon redrawn.
+- **M2 complete**: RC Sprint landscape HUD rebuilt in UI Toolkit — 152 px steering wheel (bottom-left),
+  gas/brake pedals (bottom-right), centred speed pill, 52 px round back/camera/reset buttons, roof camera
+  toggle via `RCSprintSandbox.CycleCamera()`, sandbox backdrop removed, `ApplyHudScale` height-matching.
+  Top bar re-layered (corners row + absolutely centred pill) after a device report of overlapping controls
+  in portrait; verified no overlap at 1080×2160.
+- **Orientation root cause found**: `PlayerSettings.defaultInterfaceOrientation` was `Portrait`, so the generated
+  manifest shipped `android:screenOrientation="portrait"` and the runtime `Screen.orientation = LandscapeLeft`
+  in `GameOrientationPolicy` could not rotate the activity. Set to `AutoRotation`; the APK manifest now reports
+  `screenOrientation=13` (`fullUser`).
+- **M3 complete**: `Builds/ARPartyGame_M3_Dev.apk` built (development, 46,323,907 bytes, 0 errors).
+  Baseline `Builds/ARPartyGame.apk` untouched.
+- **Tests**: EditMode 41/41 passed, PlayMode 31/31 passed after all changes.
+
+## 2026-12-28 — AR placement checkpoint (phone verification pending)
+
+- RC Sprint floor placement flow: `RoomPlaneScanner` exposes tracking/capability/lighting diagnostics and polygon floor placement; `RCSprintSandboxHost` places the car on a confirmed floor via an AR anchor, keeps the AR background visible (depth-only chase camera on layer 31), adds bounded ground + virtual obstacles + start/finish markings, reset, recalibrate and tracking-loss pause.
+- Join validation is local-only: a room must be hosted on the same device/process; arbitrary codes are rejected. Cross-device multiplayer is not implemented.
+- EditMode 47/47, PlayMode 34/34 passed. `Builds/ARPartyGame_M4_Dev.apk` built as a development APK.
+- Remaining device checks: plane detection/lighting feedback, floor-placement accuracy across wood/tile/carpet, landscape both directions, anchor drift over a short run, tracking-loss recovery on phone.
+
+## 2026-12-28 — Place Car interaction and HUD checkpoint
+
+- Fixed the UI picking layer bug that blocked the Place Car button and top-bar controls (controls host now hidden until placement succeeds; overlays sit above it).
+- Placement preview uses a transparent cyan/green footprint outline + heading chevron; placement failure gives a visible hint; duplicate placement is guarded.
+- Driving HUD: bigger steering wheel (212 px) and pedals, larger speed pill, compact pause menu (Reposition Course / Restart Car / Camera View) with Back kept top-left. Drive controls stay hidden during placement, tracking loss and pause.
+- Scan grid toned down and scan guidance shortened. Start-page AR emblem centered on a fixed stage.
+- Tests: EditMode 47/47; PlayMode 35/35. APK: `Builds/ARPartyGame_M5_Dev.apk`.
+- Remaining phone checks: real Place Car tap, placement accuracy/anchor drift, scanning subtlety in daylight/dim rooms, landscape safe areas, touch target comfort while driving.
+
+## 2026-12-28 — Reliable one-car AR free-drive checkpoint
+
+- Fixed the real touch-input disconnect, world-vs-local spawn bug, visual ground height, steering sign and repeated-navigation leak.
+- AR mode is free-drive only: tracked AR camera rendering, invisible bounded floor, no obstacles/finish/boundaries, no scan grids after placement, reset + reposition + tracking-loss pause.
+- Tests: EditMode 48/48, PlayMode 37/37 (includes 10 enter/drive/exit cycles, AR free-drive floor/ground, and input-router sharing). APK: `Builds/ARPartyGame_M6_Dev.apk`.
+- Remaining phone checks: place car on actual floor and confirm no float, drive with touch pedals/steering, 10 repeated enter/exit taps, tracking-loss recovery, scan grid hidden in gameplay.
+
+## 2026-12-28 — Free-drive M7 checkpoint
+
+- Held touch pedals now survive repeated visibility updates; regression tests cover 12 frames of gas + steering and an actual PlayMode input router.
+- Motor audio loads and plays during acceleration as a 2D source; floor placement rejects walls/known elevated surfaces via `FloorPlacementMath`; lifecycle cleanup verified across repeated Bubble Rain/RCSprint switches; landscape HUD visually captured and verified at 1918×922.
+- Tests: EditMode 49/49, PlayMode 40/40. APK: `Builds/ARPartyGame_M7_Dev.apk` (203 MB dev build, 0 errors).
+- Still needs real phone confirmation: car sits without float on an actual floor, touch pedals/steering in landscape, tracking-loss recovery, and audio loudness on device.
+
+
+## 2026-12-29 - M8 stationary car fix, floor placement tests, lobby header
+
+- Confirmed why the M7 APK car stayed still: physics was set to Script simulation mode and `SimWorld` never called `Physics.Simulate`. Switched project physics to FixedUpdate auto-simulation; added a real-time held-gas PlayMode regression covering anchor-rotated displacement, grounding, Rigidbody dynamics and visual sync.
+- Disabled ARCore occlusion/depth providers for depth-free flat-floor driving after the reported `ms_depth` native crash (crash not reproduced from retrieved logs; no causal claim for the stationary car).
+- Added floor-coordinate/contact tests for AR anchors and verified the Lobby header (centered title, icon-only 44x44 share button, no overlap) plus landscape RC HUD screenshot.
+- Verification: EditMode 49/49, PlayMode 42/42, compile 0 errors. APK: `Builds/ARPartyGame_M8_Dev.apk`.
+- Phone checks remaining: floor contact on a real floor, anchor drift/tracking-loss recovery, touch comfort in landscape, motor loudness, depth-crash soak.

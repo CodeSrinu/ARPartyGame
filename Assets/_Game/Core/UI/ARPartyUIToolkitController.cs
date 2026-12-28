@@ -22,6 +22,10 @@ namespace ARParty.Core.UI
         [SerializeField] private RoomPlaneScanner roomScanner;
         [SerializeField] private BubbleRainController bubbleShooter;
 
+        // Platform seams: tests replace these with recording fakes; production uses the real APIs.
+        private IClipboard clipboard = new SystemClipboard();
+        private IShareService shareService;
+
         private UIDocument uiDocument;
         private VisualElement backdrop;
         private VisualElement homeScreen;
@@ -37,9 +41,11 @@ namespace ARParty.Core.UI
         private TextField playerNameField;
         private TextField homeJoinCodeField;
         private TextField joinCodeField;
+        private Label joinErrorLabel;
         private Button editNameButton;
         private Button roomCodeButton;
         private Label roomCodeLabel;
+        private Button shareRoomCodeButton;
         private Label playersHeaderLabel;
         private VisualElement playersRowsContainer;
         private Button gameSelectButton;
@@ -51,10 +57,30 @@ namespace ARParty.Core.UI
         private Button startGameButton;
         private Button sandboxExitButton;
         private Button sandboxResetButton;
+        private Button sandboxCameraButton;
+        private Button sandboxMenuButton;
+        private Button sandboxRepositionButton;
+        private Button sandboxMenuResumeButton;
+        private Button sandboxPlaceButton;
+        private VisualElement sandboxTopRight;
+        private VisualElement sandboxSpeedLayer;
+        private VisualElement sandboxPlaceOverlay;
+        private Label sandboxPlaceHint;
+        private VisualElement sandboxMenuOverlay;
+        private Label sandboxCameraLabel;
+        private VisualElement sandboxTrackingBanner;
+        private Label sandboxTrackingLabel;
         private Label sandboxSpeedLabel;
         private Label sandboxFinishedLabel;
+        private bool sandboxMenuOpen;
 
         private Label scanStatusLabel;
+        private Label scanFloorChip;
+        private Label scanWallChip;
+        private Label scanElevatedChip;
+        private VisualElement scanFloorMeterFill;
+        private Label scanTrackingLabel;
+        private Label scanCapabilityLabel;
         private Button doneScanningButton;
         private Label countdownLabel;
 
@@ -81,14 +107,32 @@ namespace ARParty.Core.UI
         private float copiedFeedbackUntil;
 
         private float scanElapsedSeconds;
+        private float portraitPanelMatch = -1f;
+        private PanelSettings panelSettings;
         private readonly StringBuilder sb = new StringBuilder(128);
 
         private void Awake()
         {
             uiDocument = GetComponent<UIDocument>();
+            panelSettings = uiDocument != null ? uiDocument.panelSettings : null;
+            if (panelSettings != null) portraitPanelMatch = panelSettings.match;
             if (gameManager == null) gameManager = FindAnyObjectByType<GameManager>();
             if (roomScanner == null) roomScanner = FindAnyObjectByType<RoomPlaneScanner>();
             if (bubbleShooter == null) bubbleShooter = FindAnyObjectByType<BubbleRainController>();
+            if (shareService == null) shareService = new SystemShareService(clipboard);
+        }
+
+        /// <summary>Test seam: swap the clipboard implementation (never called by production code).</summary>
+        internal void SetClipboard(IClipboard value)
+        {
+            clipboard = value ?? new SystemClipboard();
+            shareService = new SystemShareService(clipboard);
+        }
+
+        /// <summary>Test seam: swap the share implementation.</summary>
+        internal void SetShareService(IShareService value)
+        {
+            shareService = value;
         }
 
         private void OnEnable()
@@ -107,6 +151,32 @@ namespace ARParty.Core.UI
                 HandleScoreOrComboChanged(gameManager.LocalScore, gameManager.LocalCombo);
                 HandleTimerChanged(gameManager.TimeRemaining);
             }
+
+            Application.deepLinkActivated += HandleDeepLink;
+        }
+
+        private void Start()
+        {
+            // Cold start from a share link (arpartygame://join?code=XXXXX).
+            if (!string.IsNullOrEmpty(Application.absoluteURL)) HandleDeepLink(Application.absoluteURL);
+        }
+
+        /// <summary>Handles arpartygame://join?code=XXXXX without requiring any web service.</summary>
+        private void HandleDeepLink(string url)
+        {
+            if (!ShareInvite.TryParseRoomCode(url, out string code)) return;
+            if (homeJoinCodeField != null) homeJoinCodeField.value = code;
+            if (joinCodeField != null) joinCodeField.value = code;
+            if (gameManager == null) return;
+
+            if (gameManager.CurrentState == MatchState.Home)
+            {
+                OpenJoinPopup(code);
+            }
+            else
+            {
+                TryJoinWithCode(code);
+            }
         }
 
         private void OnDisable()
@@ -120,6 +190,21 @@ namespace ARParty.Core.UI
             }
 
             UnbindSandboxControls();
+            Application.deepLinkActivated -= HandleDeepLink;
+            ApplyHudScale(false);
+        }
+
+        /// <summary>
+        /// The panel matches width by default (correct for the portrait platform shell). The RC
+        /// Sprint HUD is landscape, where matching width would scale every control by the long
+        /// edge and make it huge — so gameplay in landscape matches height instead.
+        /// </summary>
+        private void ApplyHudScale(bool landscapeGameplay)
+        {
+            if (panelSettings == null) return;
+            if (portraitPanelMatch < 0f) portraitPanelMatch = panelSettings.match;
+            float target = landscapeGameplay ? 1f : portraitPanelMatch;
+            if (!Mathf.Approximately(panelSettings.match, target)) panelSettings.match = target;
         }
 
         private void OnApplicationFocus(bool hasFocus)
@@ -151,6 +236,7 @@ namespace ARParty.Core.UI
             playerNameField = root.Q<TextField>("PlayerNameField");
             homeJoinCodeField = root.Q<TextField>("HomeJoinCodeField");
             joinCodeField = root.Q<TextField>("JoinCodeField");
+            joinErrorLabel = root.Q<Label>("JoinErrorLabel");
             editNameButton = root.Q<Button>("EditNameButton");
             ConfigureTextInput(playerNameField, "Your name");
             ConfigureTextInput(homeJoinCodeField, "Room code to join...");
@@ -158,6 +244,7 @@ namespace ARParty.Core.UI
 
             roomCodeButton = root.Q<Button>("RoomCodeButton");
             roomCodeLabel = root.Q<Label>("RoomCodeLabel");
+            shareRoomCodeButton = root.Q<Button>("ShareRoomCodeButton");
             playersHeaderLabel = root.Q<Label>("PlayersHeaderLabel");
             playersRowsContainer = root.Q<VisualElement>("PlayersRowsContainer");
             gameSelectButton = root.Q<Button>("GameSelectButton");
@@ -175,10 +262,29 @@ namespace ARParty.Core.UI
             startGameButton = root.Q<Button>("StartGameButton");
             sandboxExitButton = root.Q<Button>("SandboxExitButton");
             sandboxResetButton = root.Q<Button>("SandboxResetButton");
+            sandboxCameraButton = root.Q<Button>("SandboxCameraButton");
+            sandboxMenuButton = root.Q<Button>("SandboxMenuButton");
+            sandboxRepositionButton = root.Q<Button>("SandboxRepositionButton");
+            sandboxMenuResumeButton = root.Q<Button>("SandboxMenuResumeButton");
+            sandboxPlaceButton = root.Q<Button>("SandboxPlaceButton");
+            sandboxTopRight = root.Q<VisualElement>("SandboxTopRight");
+            sandboxSpeedLayer = root.Q<VisualElement>("SandboxSpeedLayer");
+            sandboxPlaceOverlay = root.Q<VisualElement>("SandboxPlaceOverlay");
+            sandboxPlaceHint = root.Q<Label>("SandboxPlaceHint");
+            sandboxMenuOverlay = root.Q<VisualElement>("SandboxMenuOverlay");
+            sandboxCameraLabel = root.Q<Label>("SandboxCameraLabel");
+            sandboxTrackingBanner = root.Q<VisualElement>("SandboxTrackingBanner");
+            sandboxTrackingLabel = root.Q<Label>("SandboxTrackingLabel");
             sandboxSpeedLabel = root.Q<Label>("SandboxSpeedLabel");
             sandboxFinishedLabel = root.Q<Label>("SandboxFinishedLabel");
 
             scanStatusLabel = root.Q<Label>("ScanStatusLabel");
+            scanFloorChip = root.Q<Label>("ScanFloorChip");
+            scanWallChip = root.Q<Label>("ScanWallChip");
+            scanElevatedChip = root.Q<Label>("ScanElevatedChip");
+            scanFloorMeterFill = root.Q<VisualElement>("ScanFloorMeterFill");
+            scanTrackingLabel = root.Q<Label>("ScanTrackingLabel");
+            scanCapabilityLabel = root.Q<Label>("ScanCapabilityLabel");
             doneScanningButton = root.Q<Button>("DoneScanningButton");
             countdownLabel = root.Q<Label>("CountdownLabel");
 
@@ -209,6 +315,14 @@ namespace ARParty.Core.UI
                 CopyRoomCodeToClipboard();
             });
 
+            shareRoomCodeButton?.RegisterCallback<ClickEvent>(_ =>
+            {
+                ShareRoomCode();
+            });
+
+            // Any tap outside the open dropdown (and outside its selector) closes it.
+            root.RegisterCallback<PointerDownEvent>(OnRootPointerDown, TrickleDown.TrickleDown);
+
             gameSelectButton?.RegisterCallback<ClickEvent>(_ =>
             {
                 if (gameManager == null || !gameManager.Session.IsHost) return;
@@ -231,8 +345,47 @@ namespace ARParty.Core.UI
             sandboxResetButton?.RegisterCallback<ClickEvent>(_ =>
             {
                 PlayClick();
-                FindAnyObjectByType<ARParty.Games.RCSprint.RCSprintSandboxHost>()?.ResetCar();
+                ResolveSandboxHost()?.ResetCar();
                 Show(sandboxFinishedLabel, false);
+                SetSandboxMenuOpen(false);
+            });
+
+            sandboxCameraButton?.RegisterCallback<ClickEvent>(_ =>
+            {
+                PlayClick();
+                ResolveSandboxHost()?.CycleCamera();
+                UpdateSandboxCameraLabel();
+            });
+
+            sandboxMenuButton?.RegisterCallback<ClickEvent>(_ =>
+            {
+                PlayClick();
+                SetSandboxMenuOpen(!sandboxMenuOpen);
+            });
+
+            sandboxMenuResumeButton?.RegisterCallback<ClickEvent>(_ =>
+            {
+                PlayClick();
+                SetSandboxMenuOpen(false);
+            });
+
+            sandboxRepositionButton?.RegisterCallback<ClickEvent>(_ =>
+            {
+                PlayClick();
+                SetSandboxMenuOpen(false);
+                ResolveSandboxHost()?.Recalibrate();
+                Show(sandboxFinishedLabel, false);
+            });
+
+            sandboxPlaceButton?.RegisterCallback<ClickEvent>(_ =>
+            {
+                PlayClick();
+                ARParty.Games.RCSprint.RCSprintSandboxHost host = ResolveSandboxHost();
+                if (host != null)
+                {
+                    host.ConfirmPlacement();
+                    UpdateSandboxPlacementHint(host);
+                }
             });
 
             root.Q<Button>("JoinRoomButton")?.RegisterCallback<ClickEvent>(_ =>
@@ -241,14 +394,10 @@ namespace ARParty.Core.UI
                 string inlineCode = homeJoinCodeField != null ? homeJoinCodeField.value : "";
                 if (!string.IsNullOrWhiteSpace(inlineCode))
                 {
-                    SavePlayerName();
-                    Show(joinCodePopup, false);
-                    gameManager?.EnterLobby(GetPlayerName());
-                    gameManager?.JoinParty(inlineCode.Trim());
+                    TryJoinWithCode(inlineCode);
                     return;
                 }
-                Show(joinCodePopup, true);
-                joinCodeField?.Focus();
+                OpenJoinPopup(null);
             });
             root.Q<Button>("HostRoomButton")?.RegisterCallback<ClickEvent>(_ =>
             {
@@ -265,17 +414,15 @@ namespace ARParty.Core.UI
             root.Q<Button>("JoinCancelButton")?.RegisterCallback<ClickEvent>(_ =>
             {
                 PlayClick();
+                DismissKeyboard();
                 Show(joinCodePopup, false);
+                ClearJoinError();
             });
             root.Q<Button>("JoinConfirmButton")?.RegisterCallback<ClickEvent>(_ =>
             {
                 PlayClick();
                 string code = joinCodeField != null ? joinCodeField.value : "";
-                if (string.IsNullOrWhiteSpace(code)) return;
-                SavePlayerName();
-                Show(joinCodePopup, false);
-                gameManager?.EnterLobby(GetPlayerName());
-                gameManager?.JoinParty(code.Trim());
+                TryJoinWithCode(code);
             });
             root.Q<Button>("LobbyLeaveButton")?.RegisterCallback<ClickEvent>(_ =>
             {
@@ -355,12 +502,7 @@ namespace ARParty.Core.UI
 
                 if (field == joinCodeField)
                 {
-                    string code = joinCodeField.value;
-                    if (string.IsNullOrWhiteSpace(code)) return;
-                    SavePlayerName();
-                    Show(joinCodePopup, false);
-                    gameManager?.EnterLobby(GetPlayerName());
-                    gameManager?.JoinParty(code.Trim());
+                    TryJoinWithCode(joinCodeField.value);
                 }
                 else if (field == playerNameField)
                 {
@@ -370,6 +512,111 @@ namespace ARParty.Core.UI
 
                 evt.StopPropagation();
             });
+        }
+
+        private ARParty.Games.RCSprint.RCSprintSandboxHost ResolveSandboxHost()
+        {
+            if (sandboxHost == null)
+            {
+                sandboxHost = FindAnyObjectByType<ARParty.Games.RCSprint.RCSprintSandboxHost>();
+            }
+            if (sandboxHost != null && rcControlsView != null)
+            {
+                sandboxHost.SetInputRouter(rcControlsView.Router);
+            }
+            return sandboxHost;
+        }
+
+        private void SetSandboxMenuOpen(bool open)
+        {
+            sandboxMenuOpen = open;
+            Show(sandboxMenuOverlay, open);
+        }
+
+        private void UpdateSandboxCameraLabel()
+        {
+            if (sandboxCameraLabel == null) return;
+            ARParty.Games.RCSprint.RCSprintSandboxHost host = ResolveSandboxHost();
+            string view = host != null ? host.CameraViewLabel : "CHASE";
+            sandboxCameraLabel.text = "CAMERA VIEW · " + view;
+        }
+
+        private void UpdateSandboxPlacementHint(ARParty.Games.RCSprint.RCSprintSandboxHost host)
+        {
+            if (sandboxPlaceHint != null && host != null)
+            {
+                sandboxPlaceHint.text = host.PlacementHint;
+            }
+        }
+
+        private void OpenJoinPopup(string presetCode)
+        {
+            ClearJoinError();
+            Show(joinCodePopup, true);
+            if (joinCodeField != null)
+            {
+                joinCodeField.value = string.IsNullOrEmpty(presetCode)
+                    ? ""
+                    : presetCode.Trim().ToUpperInvariant();
+                joinCodeField.Focus();
+            }
+        }
+
+        /// <summary>
+        /// Joins only when a real, available session matches the code. Failures keep the
+        /// popup open and show the reason instead of entering a fake lobby.
+        /// </summary>
+        private bool TryJoinWithCode(string rawCode)
+        {
+            if (gameManager == null) return false;
+            SavePlayerName();
+
+            string code = rawCode != null ? rawCode.Trim().ToUpperInvariant() : "";
+            if (code.Length == 0)
+            {
+                ShowJoinError("Enter a room code");
+                return false;
+            }
+
+            if (!gameManager.JoinParty(code))
+            {
+                ShowJoinError(gameManager.Session.StatusMessage);
+                if (joinCodePopup != null && joinCodePopup.ClassListContains("hidden"))
+                {
+                    OpenJoinPopup(code);
+                    ShowJoinError(gameManager.Session.StatusMessage);
+                }
+                joinCodeField?.Focus();
+                return false;
+            }
+
+            DismissKeyboard();
+            ClearJoinError();
+            Show(joinCodePopup, false);
+            gameManager.EnterLobby(GetPlayerName());
+            return true;
+        }
+
+        private void ShowJoinError(string message)
+        {
+            if (joinErrorLabel == null) return;
+            joinErrorLabel.text = string.IsNullOrEmpty(message) ? "Could not join that room" : message;
+            Show(joinErrorLabel, true);
+        }
+
+        private void ClearJoinError()
+        {
+            if (joinErrorLabel == null) return;
+            joinErrorLabel.text = "";
+            Show(joinErrorLabel, false);
+        }
+
+        /// <summary>Dismisses the mobile soft keyboard by releasing focus from every text field.</summary>
+        private void DismissKeyboard()
+        {
+            playerNameField?.Blur();
+            homeJoinCodeField?.Blur();
+            joinCodeField?.Blur();
         }
 
         private void FocusPlayerNameFieldAtEnd()
@@ -438,6 +685,25 @@ namespace ARParty.Core.UI
             }
         }
 
+        private void OnRootPointerDown(PointerDownEvent evt)
+        {
+            if (!gameListOpen) return;
+            var target = evt.target as VisualElement;
+            if (target == null) return;
+            if (IsSelfOrDescendant(gameSelectButton, target) || IsSelfOrDescendant(gameListPopup, target)) return;
+            SetGameListOpen(false);
+        }
+
+        private static bool IsSelfOrDescendant(VisualElement ancestor, VisualElement element)
+        {
+            if (ancestor == null || element == null) return false;
+            for (VisualElement node = element; node != null; node = node.parent)
+            {
+                if (ReferenceEquals(node, ancestor)) return true;
+            }
+            return false;
+        }
+
         private void CopyRoomCodeToClipboard()
         {
             if (gameManager == null) return;
@@ -446,11 +712,35 @@ namespace ARParty.Core.UI
 
             PlayClick();
             string code = session.RoomCode;
-            GUIUtility.systemCopyBuffer = code;
+            clipboard.SetText(code);
+            ShowCopiedFeedback();
+        }
 
-            // Brief "Copied" feedback, then restore the code text.
+        private void ShareRoomCode()
+        {
+            if (gameManager == null) return;
+            PartySessionState session = gameManager.Session;
+            if (!session.IsInRoom) return;
+
+            PlayClick();
+            string code = session.RoomCode;
+            string message = ShareInvite.BuildShareMessage(code);
+            if (shareService == null) shareService = new SystemShareService(clipboard);
+
+            // On devices (or Editor) without a share sheet the invite still lands on the clipboard.
+            bool shared = shareService != null && shareService.IsSupported && shareService.Share("AR Party", message);
+            if (!shared)
+            {
+                clipboard.SetText(message);
+                ShowCopiedFeedback();
+            }
+        }
+
+        private void ShowCopiedFeedback()
+        {
             if (roomCodeLabel != null) roomCodeLabel.text = "Copied";
             roomCodeButton?.AddToClassList("is-copied");
+            shareRoomCodeButton?.AddToClassList("is-copied");
             copiedFeedbackUntil = Time.unscaledTime + 1.1f;
         }
 
@@ -464,6 +754,9 @@ namespace ARParty.Core.UI
 
             TemplateContainer instance = template.Instantiate();
             instance.AddToClassList("rc-controls-template");
+            // The template root spans the full screen; it must never intercept taps meant
+            // for the top bar, placement panel or pause menu.
+            instance.pickingMode = PickingMode.Ignore;
             rcControlsHost.Add(instance);
             rcControlsView = new RCCarControlsView(instance);
             rcControlsView.SetVisible(false);
@@ -511,6 +804,7 @@ namespace ARParty.Core.UI
             {
                 copiedFeedbackUntil = 0f;
                 roomCodeButton?.RemoveFromClassList("is-copied");
+                shareRoomCodeButton?.RemoveFromClassList("is-copied");
                 if (roomCodeLabel != null && gameManager.Session.IsInRoom)
                 {
                     roomCodeLabel.text = gameManager.Session.RoomCode;
@@ -528,19 +822,41 @@ namespace ARParty.Core.UI
                 ApplySandboxSafeArea(false);
                 rcControlsView?.Poll();
 
-                if (sandboxHost == null)
-                {
-                    sandboxHost = FindAnyObjectByType<ARParty.Games.RCSprint.RCSprintSandboxHost>();
-                }
+                ResolveSandboxHost();
 
                 if (sandboxHost != null)
                 {
+                    bool placing = sandboxHost.IsPlacing;
+                    bool arMode = sandboxHost.IsARMode;
+                    bool trackingLost = sandboxHost.IsTrackingLost;
+
+                    if (placing && sandboxMenuOpen) SetSandboxMenuOpen(false);
+                    bool menuOpen = sandboxMenuOpen && !placing && !trackingLost;
+                    bool controlsVisible = !placing && !trackingLost && !menuOpen;
+
+                    Show(sandboxPlaceOverlay, placing);
+                    Show(sandboxTrackingBanner, arMode && trackingLost && !placing);
+                    Show(sandboxTopRight, !placing);
+                    Show(sandboxSpeedLayer, !placing && !trackingLost);
+                    Show(sandboxMenuOverlay, menuOpen);
+                    Show(sandboxRepositionButton, arMode);
+                    Show(sandboxCameraButton, sandboxHost.SupportsCameraSwitch);
+                    Show(rcControlsHost, controlsVisible);
+
+                    if (sandboxTrackingLabel != null) sandboxTrackingLabel.text = sandboxHost.TrackingMessage;
+                    if (sandboxPlaceHint != null) sandboxPlaceHint.text = sandboxHost.PlacementHint;
+                    if (sandboxPlaceButton != null) sandboxPlaceButton.SetEnabled(true);
+                    UpdateSandboxCameraLabel();
+
+                    rcControlsView?.SetVisible(controlsVisible);
+                    rcControlsView?.Poll();
+
                     if (sandboxSpeedLabel != null)
                     {
                         sandboxSpeedLabel.text = sandboxHost.SpeedMetresPerSecond.ToString("0.0");
                     }
 
-                    Show(sandboxFinishedLabel, sandboxHost.Finished);
+                    Show(sandboxFinishedLabel, sandboxHost.Finished && !placing);
                 }
 
                 return;
@@ -611,7 +927,9 @@ namespace ARParty.Core.UI
 
         private void HandleStateChanged(MatchState state)
         {
-            Show(backdrop, state == MatchState.Home || state == MatchState.Lobby || state == MatchState.Results || state == MatchState.Sandbox);
+            // Sandbox is live 3D gameplay: the platform backdrop must stay hidden or it
+            // paints over the race world.
+            Show(backdrop, state == MatchState.Home || state == MatchState.Lobby || state == MatchState.Results);
             Show(homeScreen, state == MatchState.Home);
             Show(lobbyScreen, state == MatchState.Lobby);
             Show(scanScreen, state == MatchState.Aligning);
@@ -623,12 +941,20 @@ namespace ARParty.Core.UI
             if (state != MatchState.Home) Show(joinCodePopup, false);
 
             bool inSandbox = state == MatchState.Sandbox;
+            ApplyHudScale(inSandbox);
             rcControlsView?.SetVisible(inSandbox);
+            sandboxMenuOpen = false;
+            if (!inSandbox) rcControlsView?.SetVisible(false);
+            Show(rcControlsHost, false);
+            Show(sandboxMenuOverlay, false);
             if (inSandbox)
             {
                 ApplySandboxSafeArea(true);
                 sandboxHost = null;
+                ResolveSandboxHost();
                 Show(sandboxFinishedLabel, false);
+                Show(sandboxPlaceOverlay, false);
+                Show(sandboxTrackingBanner, false);
             }
             else
             {
@@ -648,13 +974,48 @@ namespace ARParty.Core.UI
 
         private void UpdateScanningUi()
         {
-            const float minScanSeconds = 5f;
-            const int minPlanesRequired = 2;
+            const float minScanSeconds = 4f;
+            const float targetFloorArea = 1.2f;
 
             scanElapsedSeconds += Time.unscaledDeltaTime;
-            int planes = roomScanner != null ? roomScanner.PlaneCount : 0;
-            bool meetsMinimum = planes >= minPlanesRequired && scanElapsedSeconds >= minScanSeconds;
+            int floors = roomScanner != null ? roomScanner.FloorCount : 0;
+            int walls = roomScanner != null ? roomScanner.WallCount : 0;
+            int elevated = roomScanner != null ? roomScanner.ElevatedCount : 0;
+            float area = roomScanner != null ? roomScanner.FloorAreaSquareMetres : 0f;
+            bool tracking = roomScanner == null || roomScanner.IsTracking;
+            bool meetsMinimum = floors > 0 && area >= 0.45f && scanElapsedSeconds >= minScanSeconds;
             bool allowClick = meetsMinimum || Application.isEditor;
+
+            if (scanFloorChip != null)
+            {
+                scanFloorChip.text = $"FLOOR {floors}";
+                scanFloorChip.EnableInClassList("is-detected", floors > 0);
+            }
+            if (scanWallChip != null)
+            {
+                scanWallChip.text = $"WALLS {walls}";
+                scanWallChip.EnableInClassList("is-detected", walls > 0);
+            }
+            if (scanElevatedChip != null)
+            {
+                scanElevatedChip.text = $"TABLES {elevated}";
+                scanElevatedChip.EnableInClassList("is-detected", elevated > 0);
+            }
+            if (scanFloorMeterFill != null)
+            {
+                float pct = Mathf.Clamp01(area / targetFloorArea) * 100f;
+                scanFloorMeterFill.style.width = Length.Percent(pct);
+            }
+            if (scanTrackingLabel != null && roomScanner != null)
+            {
+                scanTrackingLabel.text = roomScanner.TrackingStatusMessage;
+                scanTrackingLabel.EnableInClassList("is-warning",
+                    !roomScanner.IsTracking || roomScanner.IsLowLight);
+            }
+            if (scanCapabilityLabel != null && roomScanner != null)
+            {
+                scanCapabilityLabel.text = roomScanner.CapabilitySummary;
+            }
 
             if (doneScanningButton != null)
             {
@@ -666,20 +1027,26 @@ namespace ARParty.Core.UI
 
             if (scanStatusLabel != null)
             {
-                if (meetsMinimum)
-                {
-                    scanStatusLabel.text = $"Ready — {planes} surfaces mapped";
-                }
-                else if (Application.isEditor)
+                if (Application.isEditor)
                 {
                     scanStatusLabel.text = "No AR camera in Editor — real scan runs on phone";
+                }
+                else if (roomScanner != null && !tracking && scanElapsedSeconds > 1.5f)
+                {
+                    scanStatusLabel.text = roomScanner.TrackingStatusMessage;
+                }
+                else if (meetsMinimum)
+                {
+                    scanStatusLabel.text = $"Ready — {floors} floor · {area:0.0} m²";
                 }
                 else
                 {
                     int secsLeft = Mathf.CeilToInt(Mathf.Max(0f, minScanSeconds - scanElapsedSeconds));
-                    scanStatusLabel.text = secsLeft > 0
-                        ? $"Surfaces: {planes}/{minPlanesRequired}  •  Scan {secsLeft}s more"
-                        : $"Surfaces: {planes}/{minPlanesRequired}  •  Move over floor & wall";
+                    scanStatusLabel.text = floors == 0
+                        ? (secsLeft > 0 ? $"Sweep slowly over the floor · {secsLeft}s" : "Sweep slowly over the floor")
+                        : (area < 0.45f
+                            ? "Floor found — keep sweeping"
+                            : (secsLeft > 0 ? $"Mapping room · {secsLeft}s" : "Keep sweeping to map more floor"));
                 }
             }
         }
@@ -726,8 +1093,17 @@ namespace ARParty.Core.UI
             Show(countdownScreen, screenName == "countdown");
             Show(hudScreen, screenName == "hud");
             Show(resultsScreen, screenName == "results");
-            Show(sandboxScreen, screenName == "sandbox");
-            rcControlsView?.SetVisible(screenName == "sandbox");
+            bool sandboxPreview = screenName == "sandbox";
+            ApplyHudScale(sandboxPreview);
+            if (sandboxPreview) ApplySandboxSafeArea(true);
+            Show(sandboxScreen, sandboxPreview);
+            Show(sandboxMenuOverlay, false);
+            Show(sandboxPlaceOverlay, false);
+            Show(sandboxTrackingBanner, false);
+            Show(sandboxTopRight, sandboxPreview);
+            Show(sandboxSpeedLayer, sandboxPreview);
+            Show(rcControlsHost, sandboxPreview);
+            rcControlsView?.SetVisible(sandboxPreview);
 
             if (screenName == "lobby")
             {
@@ -785,6 +1161,9 @@ namespace ARParty.Core.UI
 
             bool canControlLobby = session.IsHost;
             SyncGameUi(session);
+            bool inRoom = session.IsInRoom;
+            roomCodeButton?.SetEnabled(inRoom);
+            shareRoomCodeButton?.SetEnabled(inRoom);
             gameSelectButton?.SetEnabled(canControlLobby);
             startGameButton?.SetEnabled(canControlLobby);
             if (!canControlLobby) SetGameListOpen(false);

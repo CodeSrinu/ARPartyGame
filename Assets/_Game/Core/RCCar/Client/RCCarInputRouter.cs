@@ -131,6 +131,9 @@ namespace ARParty.RCCar.Client
         /// <summary>Allow fresh input again. Any pointer that was down before must press again.</summary>
         public void Resume()
         {
+            // The view re-applies its interactive state during normal frame updates.
+            // Preserve held pointers unless this is an actual transition from suspension.
+            if (!suspended) return;
             suspended = false;
             ReleaseAllPointers();
         }

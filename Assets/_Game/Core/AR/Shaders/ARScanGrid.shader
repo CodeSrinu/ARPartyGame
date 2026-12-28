@@ -106,7 +106,7 @@ Shader "ARParty/ARScanGrid"
                 else
                     uv = IN.positionWS.xy / max(0.05, _HexScale);
 
-                float hex = HexGrid(uv, 0.055);
+                float hex = HexGrid(uv, 0.032);
 
                 // Camera-centered expanding sonar ring wave
                 float distFromCam = length(IN.positionWS - _ScanOrigin.xyz);
@@ -118,15 +118,15 @@ Shader "ARParty/ARScanGrid"
                 half3 doneColor = lerp(horizColor, _ScannedWallColor.rgb, isVertical);
 
                 // Actively scanning = bright pulsing amber; Already scanned = calm cyan/green/purple
-                half3 activeColor = _ScanningColor.rgb * (0.9 + 0.25 * sin(_Time.y * 5.0));
+                half3 activeColor = _ScanningColor.rgb * (0.72 + 0.14 * sin(_Time.y * 3.0));
                 half3 baseCol = lerp(activeColor, doneColor, saturate(_ScanProgress));
-                half3 lineCol = lerp(baseCol, half3(1, 1, 1), wave * 0.35);
+                half3 lineCol = lerp(baseCol, half3(1, 1, 1), wave * 0.12);
 
-                float fillAlpha = lerp(_FillAlpha * 1.35, _FillAlpha * 0.72, _ScanProgress);
-                float lineAlpha = lerp(0.88, 0.65, _ScanProgress) + wave * 0.22;
+                float fillAlpha = lerp(_FillAlpha * 0.85, _FillAlpha * 0.5, _ScanProgress);
+                float lineAlpha = lerp(0.40, 0.28, _ScanProgress) + wave * 0.10;
                 float alpha = saturate(fillAlpha + hex * lineAlpha);
 
-                half3 finalRgb = lerp(baseCol * 0.65, lineCol, hex);
+                half3 finalRgb = lerp(baseCol * 0.55, lineCol, hex);
                 return half4(finalRgb, alpha);
             }
             ENDHLSL

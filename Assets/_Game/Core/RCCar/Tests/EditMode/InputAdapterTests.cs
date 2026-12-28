@@ -302,5 +302,54 @@ namespace ARParty.RCCar.Tests
             SafeAreaPadding invalid = SafeAreaLayout.Calculate(new Rect(0f, 0f, 0f, 0f), 390f, 844f, 390f, 844f);
             Assert.That(invalid.Left + invalid.Right + invalid.Top + invalid.Bottom, Is.EqualTo(0f));
         }
+
+        [Test]
+        public void ClockwiseWheelDragSteersRight()
+        {
+            Vector2 center = new Vector2(100f, 100f);
+            Vector2 top = new Vector2(100f, 40f);       // 12 o'clock
+            Vector2 right = new Vector2(160f, 100f);    // 3 o'clock, dragged clockwise
+
+            float angle = RCCarControlsView.ComputeWheelAngle(0f, -90f, right, center);
+            Assert.That(angle, Is.GreaterThan(0f), "Clockwise drag must produce positive (right) steer.");
+            Assert.That(angle, Is.EqualTo(90f).Within(0.01f), "A quarter turn clockwise is a 90 degree wheel angle.");
+
+            // A full 120-degree clockwise drag reaches full right lock.
+            Vector2 fullRight = center + new Vector2(Mathf.Cos(30f * Mathf.Deg2Rad), Mathf.Sin(30f * Mathf.Deg2Rad)) * 60f;
+            float fullAngle = RCCarControlsView.ComputeWheelAngle(0f, -90f, fullRight, center);
+            float steer = Mathf.Clamp(fullAngle / 120f, -1f, 1f);
+            Assert.That(steer, Is.EqualTo(1f).Within(0.001f), "Full clockwise drag reaches full right lock.");
+
+            float counter = RCCarControlsView.ComputeWheelAngle(0f, -90f, new Vector2(40f, 100f), center);
+            Assert.That(counter, Is.LessThan(0f), "Counter-clockwise drag steers left.");
+        }
+
+        [Test]
+        public void ResumeWhileAlreadyActiveKeepsHeldTouchAcrossFrames()
+        {
+            var source = new FakeKeyboardSource();
+            var router = new RCCarInputRouter(source);
+            router.Resume();
+
+            Assert.That(router.TryBeginSteer(901), Is.True);
+            Assert.That(router.TrySetSteer(901, 0.6f), Is.True);
+            Assert.That(router.TryBeginPedal(902, DriveControl.Gas), Is.True);
+
+            // The UI re-applies SetVisible(true) every frame, which calls Resume(); it must
+            // be a no-op when already active so held pedals are not silently dropped.
+            for (uint frame = 1; frame <= 12; frame++)
+            {
+                router.Resume();
+                DriveCommand command = router.Sample(frame);
+                Assert.That(command.Throttle, Is.EqualTo(1f), "Gas held at frame " + frame);
+                Assert.That(command.Steer, Is.EqualTo(0.6f).Within(0.001f), "Steer held at frame " + frame);
+            }
+
+            router.Suspend();
+            Assert.That(router.Sample(20).Throttle, Is.EqualTo(0f));
+            router.Resume();
+            Assert.That(router.Sample(21).Throttle, Is.EqualTo(0f),
+                "Real suspend/resume transition still clears stale held pointers.");
+        }
     }
 }

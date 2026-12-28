@@ -20,10 +20,10 @@ MonoBehaviour:
   SpawnHeightMin: 2.4
   SpawnHeightMax: 3.1
   FloorY: 0.2
-  StartSpawnInterval: 0.35
-  MinSpawnInterval: 0.18
-  FeverSpawnInterval: 0.12
-  MaxActiveBubbles: 48
+  StartSpawnInterval: 0.7
+  MinSpawnInterval: 0.38
+  FeverSpawnInterval: 0.24
+  MaxActiveBubbles: 32
   ExtraBubblesPerPlayer: 5
   SpawnRateBoostPerPlayer: 0.14
   FallSpeedMin: 0.55

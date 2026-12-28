@@ -55,8 +55,21 @@ namespace ARParty.Games.BubbleRain
             _ => "R3 • FEVER 2X"
         };
         public bool IsJammed => jamRemaining > 0f;
-        public bool IsAimingAtBubble => aimedBubble != null;
-        public BubbleType AimedBubbleType => aimedBubble != null ? aimedBubble.Type : BubbleType.Normal;
+        public bool IsAimingAtBubble => IsLiveAimedBubble();
+        public BubbleType AimedBubbleType => IsLiveAimedBubble() ? aimedBubble.Type : BubbleType.Normal;
+
+        /// <summary>
+        /// A bubble the crosshair may lock onto must still be alive, in the active list and
+        /// not marked popped. This prevents stale references from flashing the cursor state
+        /// after a pop, a wide-chain clear or a surface splash.
+        /// </summary>
+        private bool IsLiveAimedBubble()
+        {
+            return aimedBubble != null &&
+                   !aimedBubble.IsPopped &&
+                   aimedBubble.gameObject.activeInHierarchy &&
+                   activeBubbles.Contains(aimedBubble);
+        }
         public float WideBlastRemaining => wideBlastRemaining;
         public float JamRemaining => jamRemaining;
 
@@ -125,7 +138,7 @@ namespace ARParty.Games.BubbleRain
             SyncContainerToOrigin();
 
             // Spawn an immediate starter wave so the screen feels alive on frame 1.
-            for (int i = 0; i < 12; i++)
+            for (int i = 0; i < 8; i++)
             {
                 SpawnRandomBubble(heightBias: 0.25f + (i % 6) * 0.13f);
             }
@@ -238,8 +251,10 @@ namespace ARParty.Games.BubbleRain
                 {
                     SpawnGroundDespawn(hitPlane ? surfaceHit : currPos, bubble.GetTintColor());
                     context?.Feedback?.PlayGroundSplash();
-                    Destroy(bubble.gameObject);
+                    if (ReferenceEquals(aimedBubble, bubble)) aimedBubble = null;
+                    bubble.MarkPopped();
                     activeBubbles.RemoveAt(i);
+                    Destroy(bubble.gameObject);
                 }
             }
 
@@ -247,7 +262,7 @@ namespace ARParty.Games.BubbleRain
             if (targetCamera != null)
             {
                 Ray centerRay = targetCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-                aimedBubble = FindClosestHitBubble(centerRay, config.AimHitRadius * 0.75f);
+                aimedBubble = FindClosestHitBubble(centerRay, 0f);
             }
             else
             {
@@ -272,7 +287,7 @@ namespace ARParty.Games.BubbleRain
             }
 
             Ray centerRay = targetCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-            BubbleEntity hit = FindClosestHitBubble(centerRay, config.AimHitRadius * 0.75f);
+            BubbleEntity hit = FindClosestHitBubble(centerRay, 0f);
             if (hit == null)
             {
                 ResetCombo();
@@ -374,6 +389,12 @@ namespace ARParty.Games.BubbleRain
             }
         }
 
+        /// <summary>
+        /// True when the ray actually intersects the bubble's visible sphere (world radius
+        /// derived from its rendered scale). An additive "assist" radius previously locked the
+        /// cursor onto empty space around a bubble, which made the crosshair change state
+        /// with no bubble under it.
+        /// </summary>
         private BubbleEntity FindClosestHitBubble(Ray ray, float extraRadius)
         {
             BubbleEntity best = null;
@@ -382,7 +403,7 @@ namespace ARParty.Games.BubbleRain
             for (int i = 0; i < activeBubbles.Count; i++)
             {
                 BubbleEntity bubble = activeBubbles[i];
-                if (bubble == null || bubble.IsPopped)
+                if (bubble == null || bubble.IsPopped || !bubble.gameObject.activeInHierarchy)
                 {
                     continue;
                 }
@@ -390,13 +411,17 @@ namespace ARParty.Games.BubbleRain
                 Vector3 center = bubble.transform.position;
                 Vector3 toCenter = center - ray.origin;
                 float along = Vector3.Dot(toCenter, ray.direction);
-                if (along < 0f)
+                // Must be in front of the lens and beyond the near clipping plane.
+                float minAlong = targetCamera != null ? targetCamera.nearClipPlane : 0.01f;
+                if (along < minAlong)
                 {
                     continue;
                 }
 
+                // Scale-aware visible radius in world metres (bubble mesh is a unit sphere).
+                float worldScale = bubble.transform.lossyScale.x;
+                float hitRadius = worldScale * 0.5f + extraRadius;
                 float distSq = (toCenter - ray.direction * along).sqrMagnitude;
-                float hitRadius = (bubble.transform.localScale.x * 0.5f) + extraRadius;
                 if (distSq <= hitRadius * hitRadius && along < bestDist)
                 {
                     bestDist = along;
@@ -530,6 +555,7 @@ namespace ARParty.Games.BubbleRain
 
         private void RemoveBubble(BubbleEntity bubble)
         {
+            if (ReferenceEquals(aimedBubble, bubble)) aimedBubble = null;
             bubble.MarkPopped();
             activeBubbles.Remove(bubble);
             Destroy(bubble.gameObject);

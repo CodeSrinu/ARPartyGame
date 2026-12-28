@@ -44,8 +44,10 @@
             <ui:VisualElement class="popup-card">
                 <ui:Label text="JOIN ROOM" class="popup-title" />
                 <ui:VisualElement class="pill-field popup-field">
-                    <ui:TextField name="JoinCodeField" value="" max-length="6" class="pill-input" />
+                    <ui:TextField name="JoinCodeField" value="" max-length="5" class="pill-input" />
                 </ui:VisualElement>
+                <ui:Label name="JoinErrorLabel" text="" class="join-error hidden" />
+                <ui:Label name="JoinHintLabel" text="Use the 5-character code from the host's lobby. Rooms are local until online play ships." class="join-hint" />
                 <ui:VisualElement class="popup-actions">
                     <ui:Button name="JoinCancelButton" text="CANCEL" class="btn-secondary" />
                     <ui:Button name="JoinConfirmButton" text="JOIN" class="btn-primary-blue" />
@@ -60,11 +62,16 @@
                     <ui:VisualElement class="lobby-back-icon" picking-mode="Ignore" />
                     <ui:Label text="LEAVE" class="lobby-back-label" picking-mode="Ignore" />
                 </ui:Button>
-                <ui:Label text="LOBBY" class="lobby-title" />
-                <ui:Button name="RoomCodeButton" class="room-code-pill room-code-button">
-                    <ui:Label name="RoomCodeLabel" text="-----" class="room-code-text" picking-mode="Ignore" />
-                    <ui:VisualElement class="room-copy-icon" picking-mode="Ignore" />
-                </ui:Button>
+                <ui:Label text="LOBBY" class="lobby-title" picking-mode="Ignore" />
+                <ui:VisualElement class="lobby-header-actions">
+                    <ui:Button name="RoomCodeButton" class="room-code-pill room-code-button">
+                        <ui:Label name="RoomCodeLabel" text="-----" class="room-code-text" picking-mode="Ignore" />
+                        <ui:VisualElement class="room-copy-icon" picking-mode="Ignore" />
+                    </ui:Button>
+                    <ui:Button name="ShareRoomCodeButton" class="room-code-pill room-code-button share-pill" tooltip="Share room code">
+                        <ui:VisualElement class="share-icon" picking-mode="Ignore" />
+                    </ui:Button>
+                </ui:VisualElement>
             </ui:VisualElement>
 
             <ui:VisualElement class="lobby-body">
@@ -114,9 +121,20 @@
             <ui:VisualElement class="scan-top-pill">
                 <ui:Label text="SCAN ROOM" class="scan-title" />
                 <ui:Label name="ScanStatusLabel" text="Move phone slowly over floor &amp; walls" class="scan-status" />
+                <ui:VisualElement class="scan-chip-row" picking-mode="Ignore">
+                    <ui:Label name="ScanFloorChip" text="FLOOR 0" class="scan-chip scan-chip-floor" />
+                    <ui:Label name="ScanWallChip" text="WALLS 0" class="scan-chip scan-chip-wall" />
+                    <ui:Label name="ScanElevatedChip" text="TABLES 0" class="scan-chip scan-chip-elevated" />
+                </ui:VisualElement>
+                <ui:VisualElement class="scan-meter" picking-mode="Ignore">
+                    <ui:VisualElement name="ScanFloorMeterFill" class="scan-meter-fill" picking-mode="Ignore" />
+                </ui:VisualElement>
+                <ui:Label name="ScanTrackingLabel" text="Tracking stable" class="scan-tracking" />
+                <ui:Label name="ScanCapabilityLabel" text="" class="scan-capability" />
             </ui:VisualElement>
 
             <ui:VisualElement class="scan-bottom">
+                <ui:Label text="Sweep slowly across the floor first. Walls and furniture help the room lock." class="scan-tip" />
                 <ui:Button name="DoneScanningButton" text="SCANNING..." class="btn-scan-done" />
                 <ui:Button name="ScanBackButton" text="BACK" class="btn-scan-back" />
             </ui:VisualElement>
@@ -169,24 +187,57 @@
         </ui:VisualElement>
 
         <!-- ============================= RC SPRINT SCREEN ============================= -->
-        <ui:VisualElement name="SandboxScreen" class="screen sandbox-screen hidden">
-            <ui:VisualElement class="rcs-top-bar">
-                <ui:Button name="SandboxExitButton" text="EXIT" class="rcs-exit-btn" />
-                <ui:Label text="RC SPRINT" class="rcs-title" />
-                <ui:Button name="SandboxResetButton" text="RESET" class="rcs-reset-btn" />
-            </ui:VisualElement>
+        <ui:VisualElement name="SandboxScreen" class="screen sandbox-screen hidden" picking-mode="Ignore">
+            <!-- Top bar: back on the left, one compact pause/menu button on the right, speed pill
+                 on its own centred layer so it can never collide with corner buttons. -->
+            <ui:VisualElement class="rcs-top-bar" picking-mode="Ignore">
+                <ui:VisualElement class="rcs-top-corners" picking-mode="Ignore">
+                    <ui:Button name="SandboxExitButton" class="rcs-round-btn" aria-label="Back">
+                        <ui:VisualElement class="rcs-glyph glyph-back" picking-mode="Ignore" />
+                    </ui:Button>
+                    <ui:VisualElement name="SandboxTopRight" class="rcs-top-right" picking-mode="Ignore">
+                        <ui:Button name="SandboxMenuButton" class="rcs-round-btn" aria-label="Pause menu">
+                            <ui:VisualElement class="rcs-glyph glyph-menu" picking-mode="Ignore" />
+                        </ui:Button>
+                    </ui:VisualElement>
+                </ui:VisualElement>
 
-            <ui:VisualElement class="rcs-speed-pill">
-                <ui:Label text="SPEED" class="rcs-speed-label" picking-mode="Ignore" />
-                <ui:VisualElement class="rcs-speed-row" picking-mode="Ignore">
-                    <ui:Label name="SandboxSpeedLabel" text="0.0" class="rcs-speed-value" picking-mode="Ignore" />
-                    <ui:Label text="m/s" class="rcs-speed-unit" picking-mode="Ignore" />
+                <ui:VisualElement name="SandboxSpeedLayer" class="rcs-top-center" picking-mode="Ignore">
+                    <ui:VisualElement class="rcs-speed-pill" picking-mode="Ignore">
+                        <ui:VisualElement class="rcs-glyph glyph-speed" picking-mode="Ignore" />
+                        <ui:Label name="SandboxSpeedLabel" text="0.0" class="rcs-speed-value" picking-mode="Ignore" />
+                        <ui:Label text="m/s" class="rcs-speed-unit" picking-mode="Ignore" />
+                    </ui:VisualElement>
                 </ui:VisualElement>
             </ui:VisualElement>
 
             <ui:Label name="SandboxFinishedLabel" text="FINISH!" class="rcs-finished-label hidden" picking-mode="Ignore" />
 
-            <ui:VisualElement name="RCCarControlsHost" class="rc-controls-host" />
+            <ui:VisualElement name="SandboxTrackingBanner" class="rcs-tracking-banner hidden" picking-mode="Ignore">
+                <ui:Label name="SandboxTrackingLabel" text="Tracking lost — hold steady" class="rcs-tracking-text" picking-mode="Ignore" />
+            </ui:VisualElement>
+
+            <ui:VisualElement name="RCCarControlsHost" class="rc-controls-host" picking-mode="Ignore" />
+
+            <ui:VisualElement name="SandboxPlaceOverlay" class="rcs-place-overlay hidden">
+                <ui:VisualElement class="rcs-place-card">
+                    <ui:Label text="PLACE YOUR CAR" class="rcs-place-title" />
+                    <ui:Label name="SandboxPlaceHint" text="Point at a clear patch of floor" class="rcs-place-hint" />
+                    <ui:Button name="SandboxPlaceButton" text="PLACE CAR" class="btn-cta-orange rcs-place-btn" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+
+            <ui:VisualElement name="SandboxMenuOverlay" class="rcs-menu-overlay hidden">
+                <ui:VisualElement class="rcs-menu-card">
+                    <ui:Label text="PAUSED" class="rcs-menu-title" />
+                    <ui:Button name="SandboxRepositionButton" text="REPOSITION COURSE" class="rcs-menu-row" />
+                    <ui:Button name="SandboxResetButton" text="RESTART CAR" class="rcs-menu-row" />
+                    <ui:Button name="SandboxCameraButton" class="rcs-menu-row">
+                        <ui:Label name="SandboxCameraLabel" text="CAMERA VIEW · CHASE" class="rcs-menu-row-label" picking-mode="Ignore" />
+                    </ui:Button>
+                    <ui:Button name="SandboxMenuResumeButton" text="RESUME" class="btn-cta-orange rcs-menu-resume" />
+                </ui:VisualElement>
+            </ui:VisualElement>
         </ui:VisualElement>
 
         <!-- ============================= RESULTS SCREEN ============================= -->

@@ -63,6 +63,27 @@ namespace ARParty.RCCar.Tests
         }
 
         [Test]
+        public void RepeatedVisibleUpdatesPreserveHeldTouchUntilSuspended()
+        {
+            using var view = new RCCarControlsView(controlsAsset.Instantiate(), new FakeKeyboardSource());
+            view.SetVisible(true);
+            Assert.That(view.Router.TryBeginPedal(71, DriveControl.Gas), Is.True);
+            Assert.That(view.Router.TryBeginSteer(72), Is.True);
+            Assert.That(view.Router.TrySetSteer(72, 0.6f), Is.True);
+            for (int i = 0; i < 5; i++)
+            {
+                view.SetVisible(true);
+                view.Poll();
+                Assert.That(view.Sample((uint)i).Throttle, Is.EqualTo(1f));
+                Assert.That(view.Sample((uint)i).Steer, Is.EqualTo(0.6f).Within(0.001f));
+            }
+            view.SetVisible(false);
+            Assert.That(view.Sample(6).Throttle, Is.Zero);
+            view.SetVisible(true);
+            Assert.That(view.Sample(7).Throttle, Is.Zero);
+        }
+
+        [Test]
         public void ControlsViewLifecycleSuspendsAndResumesSafelyOnTheNextTick()
         {
             var source = new FakeKeyboardSource();
@@ -436,48 +457,45 @@ namespace ARParty.RCCar.Tests
             Assert.That(icon, Is.Not.Null, "GameIcon must exist in the shipped lobby UXML.");
 
             // Deterministic host lobby so the dropdown is enabled (guests are locked out).
-            EnterHostLobby();
+            yield return EnterHostLobby();
             Assert.That(select.enabledSelf, Is.True, "Host must be able to open the game dropdown.");
+            yield return null;
 
-            // Open the list with a click event.
-            using (var down = PointerDownEvent.GetPooled(default(PointerDownEvent)))
-            {
-                down.target = select;
-                select.SendEvent(down);
-            }
-            using (var up = PointerUpEvent.GetPooled(default(PointerUpEvent)))
-            {
-                up.target = select;
-                select.SendEvent(up);
-            }
+            // Open the list with a real tap.
+            SimulateTap(select);
 
-            Assert.That(list.ClassListContains("hidden"), Is.False, "Game list must open on click.");
+            Assert.That(list.ClassListContains("hidden"), Is.False, "Game list must open on tap.");
             Assert.That(select.ClassListContains("is-open"), Is.True, "Open state class must be set.");
 
-            // Select RC Sprint.
+            // Layout contract: the expanded list starts below the selector it belongs to,
+            // so it can never cover the selected-game control.
+            yield return null;
+            Rect selectBounds = select.worldBound;
+            Rect listBounds = list.worldBound;
+            Assert.That(listBounds.yMin, Is.GreaterThanOrEqualTo(selectBounds.yMax - 0.5f),
+                $"Expanded list (top {listBounds.yMin:F1}) must sit below the selector (bottom {selectBounds.yMax:F1}).");
+            Assert.That(listBounds.height, Is.GreaterThan(20f), "Expanded list must have real height.");
+
+            // Selecting a game closes the list and updates the icon and the name.
             var rcChoice = root.Q<Button>("GameChoice1");
             Assert.That(rcChoice, Is.Not.Null);
-            using (var down = PointerDownEvent.GetPooled(default(PointerDownEvent)))
-            {
-                down.target = rcChoice;
-                rcChoice.SendEvent(down);
-            }
-            using (var up = PointerUpEvent.GetPooled(default(PointerUpEvent)))
-            {
-                up.target = rcChoice;
-                rcChoice.SendEvent(up);
-            }
+            SimulateTap(rcChoice);
 
             Assert.That(list.ClassListContains("hidden"), Is.True, "Game list must close after selection.");
             Assert.That(name.text, Is.EqualTo("RC Sprint"), "Name label must update immediately.");
             Assert.That(icon.ClassListContains("is-rcsprint"), Is.True, "Icon must switch to the RC car.");
 
+            // Tapping the selector again opens it, and a tap on an unrelated element closes it.
+            SimulateTap(select);
+            Assert.That(list.ClassListContains("hidden"), Is.False, "Selector must re-open the list.");
+            SimulateTap(root.Q<Label>("PlayersHeaderLabel"));
+            Assert.That(list.ClassListContains("hidden"), Is.True, "A tap outside the dropdown must close it.");
+
             // Switch back to Bubble Rain to leave clean state.
-            using (var d2 = PointerDownEvent.GetPooled(default(PointerDownEvent))) { d2.target = select; select.SendEvent(d2); }
-            using (var u2 = PointerUpEvent.GetPooled(default(PointerUpEvent))) { u2.target = select; select.SendEvent(u2); }
+            SimulateTap(select);
+            yield return null; // the list is laid out on the next frame after it is shown
             var bubbleChoice = root.Q<Button>("GameChoice0");
-            using (var d3 = PointerDownEvent.GetPooled(default(PointerDownEvent))) { d3.target = bubbleChoice; bubbleChoice.SendEvent(d3); }
-            using (var u3 = PointerUpEvent.GetPooled(default(PointerUpEvent))) { u3.target = bubbleChoice; bubbleChoice.SendEvent(u3); }
+            SimulateTap(bubbleChoice);
             Assert.That(name.text, Is.EqualTo("Bubble Rain"));
             Assert.That(icon.ClassListContains("is-rcsprint"), Is.False, "Icon must switch back to bubbles.");
         }
@@ -494,18 +512,795 @@ namespace ARParty.RCCar.Tests
             Assert.That(codeLabel, Is.Not.Null, "RoomCodeLabel must exist in the shipped lobby UXML.");
 
             // Deterministic host lobby so a room code exists.
-            EnterHostLobby();
+            yield return EnterHostLobby();
 
             string roomCode = codeLabel.text;
             Assert.That(roomCode, Is.Not.EqualTo("-----"), "Room code must be present in the lobby.");
             Assert.That(roomCode.Length, Is.EqualTo(5), "Room code is 5 characters.");
 
-            // Click the copy button.
-            using (var down = PointerDownEvent.GetPooled(default(PointerDownEvent))) { down.target = roomButton; roomButton.SendEvent(down); }
-            using (var up = PointerUpEvent.GetPooled(default(PointerUpEvent))) { up.target = roomButton; roomButton.SendEvent(up); }
+            // The OS clipboard is not reliable inside the Editor test runner, so the controller's
+            // clipboard boundary is replaced with a recording fake. The production implementation
+            // (SystemClipboard over JNI on Android, GUIUtility elsewhere) is covered separately.
+            RecordingClipboard fakeClipboard = InjectClipboard();
 
-            Assert.That(GUIUtility.systemCopyBuffer, Is.EqualTo(roomCode), "Clipboard must contain the room code.");
+            SimulateTap(roomButton);
+
+            Assert.That(fakeClipboard.LastSetText, Is.EqualTo(roomCode), "Clipboard must receive the room code.");
             Assert.That(roomButton.ClassListContains("is-copied"), Is.True, "Copied state class must be set.");
+            Assert.That(codeLabel.text, Is.EqualTo("Copied"), "Brief copied feedback must be shown.");
+        }
+
+        [UnityTest]
+        public IEnumerator ShareButtonSendsRoomCodeInviteAndCopiesWhenUnsupported()
+        {
+            yield return LoadPlatformSceneForTest();
+
+            var root = GetLobbyRoot();
+            var shareButton = root.Q<Button>("ShareRoomCodeButton");
+            Assert.That(shareButton, Is.Not.Null, "ShareRoomCodeButton must exist beside the copy button in the lobby.");
+
+            yield return EnterHostLobby();
+            RecordingClipboard fakeClipboard = InjectClipboard();
+
+            // A supported share sheet receives the invitation; nothing is silently swallowed.
+            RecordingShare fakeShare = InjectShareService(true);
+            Assert.That(shareButton.enabledSelf, Is.True, "Share button must be enabled inside a room.");
+            Assert.That(shareButton.worldBound.xMax, Is.LessThanOrEqualTo(Screen.width + 0.5f),
+                "Share button must be on screen. bounds=" + shareButton.worldBound + " screen=" + Screen.width + "x" + Screen.height);
+            bool probeClicked = false;
+            shareButton.RegisterCallback<ClickEvent>(_ => probeClicked = true);
+            SimulateTap(shareButton);
+
+            string code = GetRoomCode();
+            Assert.That(probeClicked, Is.True, "Tap on the share pill must raise a click on the button.");
+            Assert.That(fakeShare.CallCount, Is.EqualTo(1), "One tap must open the share sheet once.");
+            Assert.That(fakeShare.Title, Is.EqualTo("AR Party"));
+            Assert.That(fakeShare.Message, Does.Contain(code), "Share text must carry the room code.");
+            Assert.That(fakeShare.Message, Does.Not.Contain("://"),
+                "Code-only sharing: no link is sent while deep-link registration is deferred.");
+
+            // Without a share sheet the invite still lands on the clipboard (no dead button).
+            // The controller must not pretend to open a share sheet it does not have.
+            RecordingShare unsupported = InjectShareService(false);
+            Assert.That(unsupported.IsSupported, Is.False);
+            SimulateTap(shareButton);
+            Assert.That(unsupported.CallCount, Is.EqualTo(0), "No share attempt when the platform has no share sheet.");
+            Assert.That(fakeClipboard.LastSetText, Does.Contain(code), "Fallback copy must carry the invitation.");
+            Assert.That(fakeClipboard.LastSetText, Does.Not.Contain("://"),
+                "Fallback copy is code-only as well.");
+            Assert.That(shareButton.ClassListContains("is-copied"), Is.True,
+                "The fallback must show copied feedback on the share button.");
+            Assert.That(root.Q<Label>("ShareRoomCodeLabel"), Is.Null,
+                "Share must be icon-only (no text label).");
+        }
+
+        [UnityTest]
+        public IEnumerator LobbyTitleCentersOnScreenAndShareIconHasTouchTarget()
+        {
+            yield return LoadPlatformSceneForTest();
+            yield return EnterHostLobby();
+            yield return null;
+
+            var root = GetLobbyRoot();
+            var title = root.Q<Label>(className: "lobby-title");
+            var share = root.Q<Button>("ShareRoomCodeButton");
+            var shareIcon = share?.Q<VisualElement>(className: "share-icon");
+            Assert.That(title, Is.Not.Null, "Lobby title label must exist.");
+            Assert.That(share, Is.Not.Null);
+            Assert.That(shareIcon, Is.Not.Null, "Share icon must exist.");
+
+            float panelCenter = title.panel.visualTree.worldBound.center.x;
+            Assert.That(title.worldBound.center.x, Is.EqualTo(panelCenter).Within(1f),
+                "Lobby title must be centered relative to the screen, not shifted by the right-side pills. " +
+                "title=" + title.worldBound + " panel=" + title.panel.visualTree.worldBound);
+            Assert.That(share.Query<Label>().ToList().Count, Is.EqualTo(0),
+                "Share button must not render text.");
+            Assert.That(share.worldBound.width, Is.GreaterThanOrEqualTo(40f), "Share touch target width");
+            Assert.That(share.worldBound.height, Is.GreaterThanOrEqualTo(40f), "Share touch target height");
+            Assert.That(shareIcon.worldBound.width, Is.GreaterThanOrEqualTo(18f), "Share icon visible size");
+            Assert.That(shareIcon.worldBound.height, Is.GreaterThanOrEqualTo(18f), "Share icon visible height");
+        }
+
+        [UnityTest]
+        public IEnumerator HeldGasMovesArAnchoredCarWithAutoPhysicsAndVisualFollows()
+        {
+            Assert.That(previousSimulationMode, Is.EqualTo(SimulationMode.FixedUpdate),
+                "Project physics must auto-simulate in FixedUpdate; Script mode leaves the RC car stationary.");
+            Physics.simulationMode = SimulationMode.FixedUpdate;
+
+            var course = Resources.Load<CourseDefinition>("RCSprint/RCSprint_Course");
+            var config = Resources.Load<VehicleConfig>("RCSprint/RCSprint_VehicleConfig");
+            var carPrefab = Resources.Load<GameObject>("RCSprint/RCSprint_Car");
+            var anchorGo = new GameObject("AutoPhysicsAnchor");
+            anchorGo.transform.SetPositionAndRotation(new Vector3(2f, 0.45f, 1f), Quaternion.Euler(0f, 37f, 0f));
+            var keyboard = new FakeKeyboardSource();
+            var router = new RCCarInputRouter(keyboard);
+            var simGo = new GameObject("AutoPhysicsSimWorld");
+            var sim = simGo.AddComponent<SimWorld>();
+            RCSprintSandbox sandbox = null;
+            try
+            {
+                sandbox = new RCSprintSandbox(
+                    course, config, carPrefab,
+                    Resources.Load<Material>("RCSprint/RCSprint_Ground"),
+                    Resources.Load<Material>("RCSprint/RCSprint_Line"),
+                    Resources.Load<Material>("RCSprint/RCSprint_Block"),
+                    Resources.Load<Material>("RCSprint/RCSprint_Wall"),
+                    Resources.Load<Material>("RCSprint/RCSprint_CarBody"),
+                    Resources.Load<Material>("RCSprint/RCSprint_CarGlass"),
+                    router, Vector3.zero, Quaternion.identity, null,
+                    anchorGo.transform, arMode: true);
+                sandbox.BindTo(sim);
+
+                Vector3 startPosition = sandbox.Motor.Body.position;
+                keyboard.Press(Key.W);
+                float startTime = Time.realtimeSinceStartup;
+                while (Time.realtimeSinceStartup - startTime < 1.6f)
+                {
+                    yield return null;
+                    sandbox.UpdatePresentation(Time.deltaTime);
+                }
+                sandbox.UpdatePresentation(Time.deltaTime);
+
+                Vector3 displacement = sandbox.Motor.Body.position - startPosition;
+                Vector3 flatDisplacement = new Vector3(displacement.x, 0f, displacement.z);
+                Assert.That(sim.Tick, Is.GreaterThan(30), "FixedUpdate must step the simulation in real time.");
+                Assert.That(flatDisplacement.magnitude, Is.GreaterThan(0.12f),
+                    "Held gas must move the car; bodyPos=" + sandbox.Motor.Body.position);
+                Assert.That(Vector3.Dot(flatDisplacement.normalized, anchorGo.transform.forward),
+                    Is.GreaterThan(0.95f), "Car must drive along the anchored floor forward direction.");
+                Assert.That(sandbox.Motor.GetState().Grounded, Is.True, "Car must be grounded while driving.");
+
+                Transform visual = sandbox.Root.transform.Find("RCSprint_CarVisual");
+                Assert.That(visual, Is.Not.Null);
+                Assert.That(visual.position.x, Is.EqualTo(sandbox.Motor.Body.position.x).Within(0.002f),
+                    "Visual car must follow the physics body in X.");
+                Assert.That(visual.position.z, Is.EqualTo(sandbox.Motor.Body.position.z).Within(0.002f),
+                    "Visual car must follow the physics body in Z.");
+                Assert.That(sandbox.Motor.Body.position.y - anchorGo.transform.position.y,
+                    Is.LessThan(0.08f), "Car physics body must stay on the anchored floor, not float away.");
+                Assert.That(sandbox.Motor.Body.isKinematic, Is.False, "Driven car must be a dynamic Rigidbody.");
+            }
+            finally
+            {
+                if (sandbox != null) sandbox.DisposeImmediate();
+                UnityEngine.Object.DestroyImmediate(simGo);
+                UnityEngine.Object.DestroyImmediate(anchorGo);
+            }
+        }
+
+        [Test]
+        public void ShareInviteDeepLinkRoundTripsTheRoomCode()
+        {
+            Type invite = FindType("ARParty.Core.UI.ShareInvite");
+            MethodInfo buildLink = invite.GetMethod("BuildJoinLink", BindingFlags.Public | BindingFlags.Static);
+            MethodInfo parse = invite.GetMethod("TryParseRoomCode", BindingFlags.Public | BindingFlags.Static);
+            Assert.That(buildLink, Is.Not.Null);
+            Assert.That(parse, Is.Not.Null);
+
+            string link = (string)buildLink.Invoke(null, new object[] { "abcde" });
+            Assert.That(link, Is.EqualTo("arpartygame://join?code=ABCDE"), "Deep link shape is stable.");
+
+            object[] args = { link, null };
+            Assert.That((bool)parse.Invoke(null, args), Is.True, "Own link must parse.");
+            Assert.That(args[1], Is.EqualTo("ABCDE"), "Parsed code must match.");
+
+            object[] bad = { "https://example.com/join?code=ABCDE", null };
+            Assert.That((bool)parse.Invoke(null, bad), Is.False, "Foreign URLs must be rejected.");
+            object[] junk = { "arpartygame://join", null };
+            Assert.That((bool)parse.Invoke(null, junk), Is.False, "A link without a code must be rejected.");
+        }
+
+        [Test]
+        public void JoinRejectsUnknownCodesAndAcceptsLiveHostedRoom()
+        {
+            Type sessionType = FindType("ARParty.Core.GameFlow.PartySessionState");
+            object host = Activator.CreateInstance(sessionType);
+            try
+            {
+                Invoke(host, "HostLocalRoom");
+                string code = (string)sessionType.GetProperty("RoomCode").GetValue(host);
+                Assert.That(code.Length, Is.EqualTo(5), "Host room code is 5 characters.");
+
+                object guest = Activator.CreateInstance(sessionType);
+                Assert.That((bool)Invoke(guest, "TryJoinLocalRoom", code), Is.True,
+                    "A live room hosted on this device must be joinable.");
+                Assert.That((bool)sessionType.GetProperty("IsInRoom").GetValue(guest), Is.True);
+                Assert.That((bool)sessionType.GetProperty("IsHost").GetValue(guest), Is.False);
+
+                object stranger = Activator.CreateInstance(sessionType);
+                string unknown = code == "AAAAA" ? "BBBBB" : "AAAAA";
+                Assert.That((bool)Invoke(stranger, "TryJoinLocalRoom", unknown), Is.False,
+                    "An arbitrary valid-looking code with no host must be rejected.");
+                Assert.That((bool)sessionType.GetProperty("IsInRoom").GetValue(stranger), Is.False,
+                    "Failed join must not create a fake room.");
+                string status = (string)sessionType.GetProperty("StatusMessage").GetValue(stranger);
+                Assert.That(status, Does.Contain("not found"), "Failure must give clear feedback.");
+
+                Assert.That((bool)Invoke(stranger, "TryJoinLocalRoom", "ZZ"), Is.False, "Short codes are rejected.");
+                Assert.That((bool)Invoke(stranger, "TryJoinLocalRoom", "IIIII"), Is.False,
+                    "Codes with forbidden characters are rejected.");
+
+                Invoke(host, "LeaveRoom");
+                object late = Activator.CreateInstance(sessionType);
+                Assert.That((bool)Invoke(late, "TryJoinLocalRoom", code), Is.False,
+                    "A room that was closed is no longer available.");
+            }
+            finally
+            {
+                try { Invoke(host, "LeaveRoom"); } catch { }
+            }
+        }
+
+        [Test]
+        public void BubbleAimIgnoresEmptySpaceAroundBubbleAndStalePoppedReferences()
+        {
+            Type controllerType = FindType("ARParty.Games.BubbleRain.BubbleRainController");
+            Type entityType = FindType("ARParty.Games.BubbleRain.BubbleEntity");
+            var controllerGo = new GameObject("BubbleRain_AimTest");
+            var bubbleGo = new GameObject("Bubble_AimTest");
+            try
+            {
+                Component controller = controllerGo.AddComponent(controllerType);
+                bubbleGo.transform.position = new Vector3(0f, 0f, 1f);
+                bubbleGo.transform.localScale = Vector3.one * 0.34f;
+                Component bubble = bubbleGo.AddComponent(entityType);
+
+                FieldInfo listField = controllerType.GetField("activeBubbles",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                Assert.That(listField, Is.Not.Null);
+                var activeList = (IList)listField.GetValue(controller);
+                activeList.Add(bubble);
+
+                MethodInfo find = controllerType.GetMethod("FindClosestHitBubble",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                Assert.That(find, Is.Not.Null);
+
+                Ray centerRay = new Ray(Vector3.zero, Vector3.forward);
+                Assert.That(find.Invoke(controller, new object[] { centerRay, 0f }), Is.SameAs(bubble),
+                    "A ray through the bubble centre must hit the visible sphere.");
+
+                // Bubble radius is 0.17 m. A ray 0.30 m off-axis has no visible bubble under
+                // the crosshair and must not lock (the old additive assist radius did lock).
+                Ray offAxisRay = new Ray(new Vector3(0.30f, 0f, 0f), Vector3.forward);
+                Assert.That(find.Invoke(controller, new object[] { offAxisRay, 0f }), Is.Null,
+                    "Empty space near a bubble must not trigger cursor lock.");
+
+                // A stale aimed-bubble reference must not keep the cursor in the aimed state.
+                FieldInfo aimedField = controllerType.GetField("aimedBubble",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                aimedField.SetValue(controller, bubble);
+                PropertyInfo aiming = controllerType.GetProperty("IsAimingAtBubble");
+                Assert.That((bool)aiming.GetValue(controller), Is.True);
+
+                entityType.GetMethod("MarkPopped").Invoke(bubble, null);
+                Assert.That((bool)aiming.GetValue(controller), Is.False,
+                    "A popped/destroyed bubble must not keep the crosshair locked.");
+                Assert.That(find.Invoke(controller, new object[] { centerRay, 0f }), Is.Null,
+                    "Popped bubbles are skipped by hit detection.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(controllerGo);
+                UnityEngine.Object.DestroyImmediate(bubbleGo);
+            }
+        }
+
+        [Test]
+        public void ARFreeDriveUsesArCameraGroundOnlyCourseAndSitsOnFloor()
+        {
+            var course = Resources.Load<CourseDefinition>("RCSprint/RCSprint_Course");
+            var config = Resources.Load<VehicleConfig>("RCSprint/RCSprint_VehicleConfig");
+            var carPrefab = Resources.Load<GameObject>("RCSprint/RCSprint_Car");
+            var anchorGo = new GameObject("TestAnchor");
+            anchorGo.transform.SetPositionAndRotation(new Vector3(1.5f, 0.4f, 2.5f), Quaternion.Euler(0f, 45f, 0f));
+
+            var keyboard = new FakeKeyboardSource();
+            var router = new RCCarInputRouter(keyboard);
+            RCSprintSandbox sandbox = null;
+            try
+            {
+                sandbox = new RCSprintSandbox(
+                    course, config, carPrefab,
+                    Resources.Load<Material>("RCSprint/RCSprint_Ground"),
+                    Resources.Load<Material>("RCSprint/RCSprint_Line"),
+                    Resources.Load<Material>("RCSprint/RCSprint_Block"),
+                    Resources.Load<Material>("RCSprint/RCSprint_Wall"),
+                    Resources.Load<Material>("RCSprint/RCSprint_CarBody"),
+                    Resources.Load<Material>("RCSprint/RCSprint_CarGlass"),
+                    router, Vector3.zero, Quaternion.identity,
+                    Resources.Load<AudioClip>("RCSprint/RCSprint_MotorLoop"),
+                    anchorGo.transform, arMode: true);
+
+                Assert.That(sandbox.IsARMode, Is.True);
+                Assert.That(sandbox.Root.transform.parent, Is.SameAs(anchorGo.transform),
+                    "Course root must be parented to the AR anchor.");
+                Assert.That(sandbox.Root.transform.localPosition, Is.EqualTo(Vector3.zero));
+                Assert.That(sandbox.ChaseCamera, Is.Null,
+                    "AR free-drive must render through the tracked AR camera, not a chase camera.");
+                Assert.That(sandbox.SupportsCameraSwitch, Is.False, "AR free-drive has no virtual camera switch.");
+                var groundObject = sandbox.Root.transform.Find("RCCar_FreeDriveGround/Ground");
+                Assert.That(groundObject, Is.Not.Null,
+                    "AR free-drive keeps a bounded invisible ground slab.");
+                var groundCollider = groundObject.GetComponent<BoxCollider>();
+                Assert.That(groundCollider, Is.Not.Null);
+                Assert.That(groundCollider.bounds.max.y, Is.EqualTo(anchorGo.transform.position.y).Within(0.002f),
+                    "Ground slab top must coincide with the anchored floor height.");
+                Assert.That(sandbox.Motor.Body.position, Is.EqualTo(anchorGo.transform.position).Within(0.001f),
+                    "Car must spawn at the anchor position in world coordinates.");
+                Assert.That(Vector3.Dot(sandbox.Motor.Body.transform.forward, anchorGo.transform.forward),
+                    Is.EqualTo(1f).Within(0.001f),
+                    "Car forward must match the rotated anchor floor forward.");
+                Assert.That(sandbox.Root.transform.Find("RCSprint_CourseVisuals"), Is.Null,
+                    "Race visuals (obstacles, finish line, track) are disabled for free driving.");
+
+                // The visual model's lowest point must rest on the anchor floor height.
+                float minY = float.MaxValue;
+                foreach (Renderer r in sandbox.Root.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r.bounds.min.y < minY) minY = r.bounds.min.y;
+                }
+                Assert.That(minY, Is.EqualTo(anchorGo.transform.position.y).Within(0.02f),
+                    "Car wheels must sit on the selected floor, not float or sink. minY=" + minY.ToString("F3"));
+
+                // Free-drive ground is supported and the existing motor drives the car on it.
+                keyboard.Press(Key.W);
+                for (uint tick = 1; tick <= 60; tick++)
+                {
+                    sandbox.SimTick(tick, SimWorld.TickSeconds);
+                    Physics.Simulate(SimWorld.TickSeconds);
+                }
+                sandbox.UpdatePresentation(SimWorld.TickSeconds * 3f);
+                Vector3 local = sandbox.Root.transform.InverseTransformPoint(sandbox.Motor.Body.position);
+                Assert.That(local.z, Is.GreaterThan(0.20f), "Car must accelerate on the AR ground slab. z=" + local.z.ToString("F2"));
+
+                // World-space direction must follow the rotated anchor, not world Z.
+                Vector3 worldStep = sandbox.Motor.Body.position - anchorGo.transform.position;
+                Vector3 flatStep = new Vector3(worldStep.x, 0f, worldStep.z);
+                Assert.That(Vector3.Dot(flatStep.normalized, anchorGo.transform.forward), Is.GreaterThan(0.95f),
+                    "Displacement must follow the rotated anchor forward direction.");
+
+                // The visual replica must follow the body and keep tyres on the floor.
+                Transform visual = sandbox.Root.transform.Find("RCSprint_CarVisual");
+                Assert.That(visual, Is.Not.Null);
+                Assert.That(visual.position.x, Is.EqualTo(sandbox.Motor.Body.position.x).Within(0.002f));
+                Assert.That(visual.position.z, Is.EqualTo(sandbox.Motor.Body.position.z).Within(0.002f));
+                float settledMinY = float.MaxValue;
+                foreach (Renderer r in visual.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r.bounds.min.y < settledMinY) settledMinY = r.bounds.min.y;
+                }
+                Assert.That(settledMinY, Is.EqualTo(anchorGo.transform.position.y).Within(0.03f),
+                    "Tyres must remain on the floor after settling; minY=" + settledMinY.ToString("F3"));
+            }
+            finally
+            {
+                if (sandbox != null) sandbox.DisposeImmediate();
+                UnityEngine.Object.DestroyImmediate(anchorGo);
+            }
+        }
+
+        [Test]
+        public void ARFreeDriveSandboxCanBeCreatedAndDisposedTenTimes()
+        {
+            var course = Resources.Load<CourseDefinition>("RCSprint/RCSprint_Course");
+            var config = Resources.Load<VehicleConfig>("RCSprint/RCSprint_VehicleConfig");
+            var carPrefab = Resources.Load<GameObject>("RCSprint/RCSprint_Car");
+            int baselineCameras = UnityEngine.Object.FindObjectsByType<Camera>().Length;
+
+            for (int i = 0; i < 10; i++)
+            {
+                var anchorGo = new GameObject("TestAnchor_" + i);
+                anchorGo.transform.position = new Vector3(0f, 0.4f, i * 0.1f);
+                RCSprintSandbox sandbox = null;
+                try
+                {
+                    sandbox = new RCSprintSandbox(
+                        course, config, carPrefab,
+                        Resources.Load<Material>("RCSprint/RCSprint_Ground"),
+                        Resources.Load<Material>("RCSprint/RCSprint_Line"),
+                        Resources.Load<Material>("RCSprint/RCSprint_Block"),
+                        Resources.Load<Material>("RCSprint/RCSprint_Wall"),
+                        Resources.Load<Material>("RCSprint/RCSprint_CarBody"),
+                        Resources.Load<Material>("RCSprint/RCSprint_CarGlass"),
+                        new RCCarInputRouter(new FakeKeyboardSource()),
+                        Vector3.zero, Quaternion.identity,
+                        Resources.Load<AudioClip>("RCSprint/RCSprint_MotorLoop"),
+                        anchorGo.transform, arMode: true);
+                    Assert.That(sandbox.Motor, Is.Not.Null);
+                }
+                finally
+                {
+                    if (sandbox != null) sandbox.DisposeImmediate();
+                    UnityEngine.Object.DestroyImmediate(anchorGo);
+                }
+            }
+
+            Assert.That(UnityEngine.Object.FindObjectsByType<Camera>().Length,
+                Is.EqualTo(baselineCameras), "AR free-drive must not leave cameras behind across cycles.");
+            Assert.That(GameObject.Find("RCSprint_SandboxWorld"), Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator RCSprintDrivingHudSeparatesMenuAndPlacementControls()
+        {
+            yield return LoadPlatformSceneForTest();
+            yield return EnterHostLobby();
+
+            object controller = GetLobbyController();
+            const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            object gameManager = controller.GetType().GetField("gameManager", F).GetValue(controller);
+
+            Invoke(gameManager, "FinishScanAndEnterLobby");
+            Assert.That((bool)Invoke(gameManager, "SelectGame", "rc_sprint"), Is.True);
+            Assert.That((bool)Invoke(gameManager, "StartSelectedGame"), Is.True);
+            yield return null;
+            yield return null;
+            yield return null;
+
+            VisualElement root = GetLobbyRoot();
+            var placeOverlay = root.Q<VisualElement>("SandboxPlaceOverlay");
+            var menuOverlay = root.Q<VisualElement>("SandboxMenuOverlay");
+            var controlsHost = root.Q<VisualElement>("RCCarControlsHost");
+            var speedLayer = root.Q<VisualElement>("SandboxSpeedLayer");
+            var topRight = root.Q<VisualElement>("SandboxTopRight");
+            var menuButton = root.Q<Button>("SandboxMenuButton");
+            var cameraButton = root.Q<Button>("SandboxCameraButton");
+            var cameraLabel = root.Q<Label>("SandboxCameraLabel");
+            var resumeButton = root.Q<Button>("SandboxMenuResumeButton");
+
+            Assert.That(placeOverlay, Is.Not.Null);
+            Assert.That(menuOverlay, Is.Not.Null);
+            Assert.That(controlsHost, Is.Not.Null);
+            Assert.That(speedLayer, Is.Not.Null);
+            Assert.That(topRight, Is.Not.Null);
+            Assert.That(menuButton, Is.Not.Null);
+            Assert.That(cameraButton, Is.Not.Null);
+            Assert.That(cameraLabel, Is.Not.Null);
+            Assert.That(resumeButton, Is.Not.Null);
+
+            // Editor fallback is driving immediately: placement and pause overlays hidden,
+            // driving HUD and controls visible. Full-screen wrappers must never block taps.
+            Assert.That(placeOverlay.ClassListContains("hidden"), Is.True, "Placement overlay hidden while driving.");
+            Assert.That(menuOverlay.ClassListContains("hidden"), Is.True, "Menu overlay starts closed.");
+            Assert.That(controlsHost.ClassListContains("hidden"), Is.False, "Driving controls visible while driving.");
+            Assert.That(speedLayer.ClassListContains("hidden"), Is.False, "Speed pill visible while driving.");
+            Assert.That(topRight.ClassListContains("hidden"), Is.False, "Menu button visible while driving.");
+            Assert.That(controlsHost.pickingMode, Is.EqualTo(PickingMode.Ignore),
+                "Full-screen controls host must not intercept pointer input meant for other UI.");
+
+            SimulateTap(menuButton);
+            yield return null;
+            Assert.That(menuOverlay.ClassListContains("hidden"), Is.False, "Pause menu opens from the menu button.");
+            Assert.That(controlsHost.ClassListContains("hidden"), Is.True, "Driving controls hide while paused.");
+
+            string before = cameraLabel.text;
+            SimulateTap(cameraButton);
+            yield return null;
+            Assert.That(cameraLabel.text, Is.Not.EqualTo(before), "Camera row toggles the chase/roof label.");
+
+            SimulateTap(resumeButton);
+            yield return null;
+            Assert.That(menuOverlay.ClassListContains("hidden"), Is.True, "Resume closes the pause menu.");
+            Assert.That(controlsHost.ClassListContains("hidden"), Is.False, "Controls return after resume.");
+
+            // Placement cannot run in the virtual fallback and must never duplicate-start.
+            var host = UnityEngine.Object.FindAnyObjectByType<RCSprintSandboxHost>();
+            Assert.That(host, Is.Not.Null);
+            Assert.That(host.ConfirmPlacement(), Is.False, "Placement is rejected outside AR placement mode.");
+
+            // Touch pedals/steering live in the UI controls view; the sandbox must share that
+            // router or phone touches never reach the motor.
+            object controlsView = controller.GetType().GetField("rcControlsView", F).GetValue(controller);
+            Assert.That(controlsView, Is.Not.Null);
+            object viewRouter = controlsView.GetType().GetProperty("Router").GetValue(controlsView);
+            Assert.That(host.Sandbox, Is.Not.Null);
+            Assert.That(ReferenceEquals(host.Sandbox.Input, viewRouter), Is.True,
+                "Sandbox input must be the same router the touch controls drive.");
+        }
+
+        [UnityTest]
+        public IEnumerator RCSprintEnterDriveExitTenCyclesLeavesNoResidualObjects()
+        {
+            yield return LoadPlatformSceneForTest();
+            yield return EnterHostLobby();
+
+            object controller = GetLobbyController();
+            const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            object gameManager = controller.GetType().GetField("gameManager", F).GetValue(controller);
+            Invoke(gameManager, "FinishScanAndEnterLobby");
+            int baselineCameras = UnityEngine.Object.FindObjectsByType<Camera>().Length;
+            int baselineListeners = UnityEngine.Object.FindObjectsByType<AudioListener>().Length;
+
+            for (int cycle = 0; cycle < 10; cycle++)
+            {
+                Assert.That((bool)Invoke(gameManager, "SelectGame", "rc_sprint"), Is.True, "cycle " + cycle);
+                Assert.That((bool)Invoke(gameManager, "StartSelectedGame"), Is.True, "cycle " + cycle);
+                yield return null;
+                yield return null;
+
+                object state = gameManager.GetType().GetProperty("CurrentState").GetValue(gameManager);
+                Assert.That(state.ToString(), Is.EqualTo("Sandbox"), "cycle " + cycle);
+                var host = UnityEngine.Object.FindAnyObjectByType<RCSprintSandboxHost>();
+                Assert.That(host, Is.Not.Null, "Host must exist inside the sandbox. cycle " + cycle);
+                Assert.That(host.Sandbox, Is.Not.Null, "Sandbox world must start. cycle " + cycle);
+
+                Invoke(gameManager, "ReturnToLobby");
+                for (int wait = 0; wait < 10; wait++)
+                {
+                    yield return null;
+                    if (UnityEngine.Object.FindAnyObjectByType<RCSprintSandboxHost>() == null &&
+                        GameObject.Find("RCSprint_SandboxWorld") == null)
+                    {
+                        break;
+                    }
+                }
+
+                state = gameManager.GetType().GetProperty("CurrentState").GetValue(gameManager);
+                Assert.That(state.ToString(), Is.EqualTo("Lobby"), "cycle " + cycle);
+                Assert.That(UnityEngine.Object.FindAnyObjectByType<RCSprintSandboxHost>(), Is.Null,
+                    "Host must be destroyed after exiting. cycle " + cycle);
+                Assert.That(GameObject.Find("RCSprint_SandboxWorld"), Is.Null,
+                    "Sandbox world must be destroyed after exiting. cycle " + cycle);
+            }
+
+            Assert.That(UnityEngine.Object.FindObjectsByType<Camera>().Length,
+                Is.EqualTo(baselineCameras), "No cameras may leak across enter/exit cycles.");
+            Assert.That(UnityEngine.Object.FindObjectsByType<AudioListener>().Length,
+                Is.EqualTo(baselineListeners), "No audio listeners may leak across enter/exit cycles.");
+        }
+
+        [UnityTest]
+        public IEnumerator MotorAudioLoadsPlaysDuringAccelerationAndStaysAudible()
+        {
+            var course = Resources.Load<CourseDefinition>("RCSprint/RCSprint_Course");
+            var config = Resources.Load<VehicleConfig>("RCSprint/RCSprint_VehicleConfig");
+            var carPrefab = Resources.Load<GameObject>("RCSprint/RCSprint_Car");
+            var clip = Resources.Load<AudioClip>("RCSprint/RCSprint_MotorLoop");
+            Assert.That(clip, Is.Not.Null, "Motor loop clip must load from Resources.");
+            Assert.That(clip.length, Is.GreaterThan(0.1f), "Motor loop clip must have audio data.");
+
+            var listenerGo = new GameObject("TestAudioListener");
+            listenerGo.AddComponent<AudioListener>();
+            var anchorGo = new GameObject("AudioTestAnchor");
+            anchorGo.transform.position = new Vector3(0f, 0.4f, 0f);
+            var keyboard = new FakeKeyboardSource();
+            var router = new RCCarInputRouter(keyboard);
+            RCSprintSandbox sandbox = null;
+            try
+            {
+                sandbox = new RCSprintSandbox(
+                    course, config, carPrefab,
+                    Resources.Load<Material>("RCSprint/RCSprint_Ground"),
+                    Resources.Load<Material>("RCSprint/RCSprint_Line"),
+                    Resources.Load<Material>("RCSprint/RCSprint_Block"),
+                    Resources.Load<Material>("RCSprint/RCSprint_Wall"),
+                    Resources.Load<Material>("RCSprint/RCSprint_CarBody"),
+                    Resources.Load<Material>("RCSprint/RCSprint_CarGlass"),
+                    router, Vector3.zero, Quaternion.identity, clip,
+                    anchorGo.transform, arMode: true);
+
+                AudioSource source = sandbox.MotorAudioSource;
+                Assert.That(source, Is.Not.Null, "Sandbox must own a motor audio source.");
+                Assert.That(source.clip, Is.SameAs(clip));
+                Assert.That(source.spatialBlend, Is.EqualTo(0f),
+                    "Motor audio must stay 2D/audible when the phone moves away from the car.");
+
+                keyboard.Press(Key.W);
+                for (uint tick = 1; tick <= 30; tick++)
+                {
+                    sandbox.SimTick(tick, SimWorld.TickSeconds);
+                    Physics.Simulate(SimWorld.TickSeconds);
+                    sandbox.UpdatePresentation(0.1f);
+                }
+
+                Assert.That(sandbox.SpeedMetresPerSecond, Is.GreaterThan(0.1f), "Car must be accelerating.");
+                Assert.That(source.isPlaying, Is.True, "Motor loop must play while accelerating.");
+                Assert.That(source.volume, Is.GreaterThan(0.05f), "Motor loop must be audible while accelerating.");
+                yield return null;
+            }
+            finally
+            {
+                if (sandbox != null) sandbox.DisposeImmediate();
+                UnityEngine.Object.DestroyImmediate(anchorGo);
+                UnityEngine.Object.DestroyImmediate(listenerGo);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator BubbleRainAndRCSprintSwitchBackAndForthWithoutErrors()
+        {
+            yield return LoadPlatformSceneForTest();
+            yield return EnterHostLobby();
+
+            object controller = GetLobbyController();
+            const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            object gameManager = controller.GetType().GetField("gameManager", F).GetValue(controller);
+            Invoke(gameManager, "FinishScanAndEnterLobby");
+            int baselineCameras = UnityEngine.Object.FindObjectsByType<Camera>().Length;
+            int baselineListeners = UnityEngine.Object.FindObjectsByType<AudioListener>().Length;
+
+            MethodInfo beginActiveRound = gameManager.GetType().GetMethod("BeginActiveRound", F);
+            Assert.That(beginActiveRound, Is.Not.Null);
+
+            for (int cycle = 0; cycle < 3; cycle++)
+            {
+                Assert.That((bool)Invoke(gameManager, "SelectGame", "bubble_rain"), Is.True);
+                Assert.That((bool)Invoke(gameManager, "StartSelectedGame"), Is.True);
+                yield return null;
+                beginActiveRound.Invoke(gameManager, null);
+                yield return null;
+                yield return null;
+                Assert.That(gameManager.GetType().GetProperty("CurrentState").GetValue(gameManager).ToString(),
+                    Is.EqualTo("Playing"), "Bubble Rain cycle " + cycle);
+
+                Invoke(gameManager, "ReturnToLobby");
+                yield return null;
+                yield return null;
+
+                Assert.That((bool)Invoke(gameManager, "SelectGame", "rc_sprint"), Is.True);
+                Assert.That((bool)Invoke(gameManager, "StartSelectedGame"), Is.True);
+                yield return null;
+                yield return null;
+                Assert.That(gameManager.GetType().GetProperty("CurrentState").GetValue(gameManager).ToString(),
+                    Is.EqualTo("Sandbox"), "RC Sprint cycle " + cycle);
+                Assert.That(UnityEngine.Object.FindAnyObjectByType<RCSprintSandboxHost>(), Is.Not.Null);
+
+                Invoke(gameManager, "ReturnToLobby");
+                for (int wait = 0; wait < 10; wait++)
+                {
+                    yield return null;
+                    if (UnityEngine.Object.FindAnyObjectByType<RCSprintSandboxHost>() == null &&
+                        GameObject.Find("RCSprint_SandboxWorld") == null)
+                    {
+                        break;
+                    }
+                }
+                Assert.That(UnityEngine.Object.FindAnyObjectByType<RCSprintSandboxHost>(), Is.Null,
+                    "RC host cleaned up after switch cycle " + cycle);
+                Assert.That(GameObject.Find("RCSprint_SandboxWorld"), Is.Null,
+                    "Sandbox world cleaned up after switch cycle " + cycle);
+            }
+
+            Assert.That(UnityEngine.Object.FindObjectsByType<Camera>().Length, Is.EqualTo(baselineCameras),
+                "Switching games must not leak cameras.");
+            Assert.That(UnityEngine.Object.FindObjectsByType<AudioListener>().Length, Is.EqualTo(baselineListeners),
+                "Switching games must not leak audio listeners.");
+        }
+
+        // Runtime proxies implement the platform assembly's interfaces without referencing it.
+        public class RecordingClipboard : DispatchProxy
+        {
+            public string LastSetText;
+            public string Text = string.Empty;
+
+            protected override object Invoke(MethodInfo method, object[] args)
+            {
+                switch (method.Name)
+                {
+                    case "SetText":
+                        LastSetText = args[0] as string;
+                        Text = LastSetText ?? string.Empty;
+                        return null;
+                    case "GetText":
+                        return Text;
+                    default:
+                        return null;
+                }
+            }
+        }
+
+        public class RecordingShare : DispatchProxy
+        {
+            public bool IsSupported = true;
+            public string Title;
+            public string Message;
+            public int CallCount;
+
+            protected override object Invoke(MethodInfo method, object[] args)
+            {
+                switch (method.Name)
+                {
+                    case "get_IsSupported":
+                        return IsSupported;
+                    case "Share":
+                        CallCount++;
+                        Title = args[0] as string;
+                        Message = args[1] as string;
+                        return IsSupported;
+                    default:
+                        return null;
+                }
+            }
+        }
+
+        private static RecordingClipboard InjectClipboard()
+        {
+            var fake = CreateProxy<RecordingClipboard>("ARParty.Core.UI.IClipboard");
+            SetControllerField("clipboard", fake);
+            return fake;
+        }
+
+        private static RecordingShare InjectShareService(bool supported)
+        {
+            var fake = CreateProxy<RecordingShare>("ARParty.Core.UI.IShareService");
+            fake.IsSupported = supported;
+            SetControllerField("shareService", fake);
+            return fake;
+        }
+
+        private static T CreateProxy<T>(string interfaceName) where T : DispatchProxy, new()
+        {
+            Type interfaceType = FindType(interfaceName);
+            MethodInfo create = typeof(DispatchProxy)
+                .GetMethod("Create", BindingFlags.Public | BindingFlags.Static)
+                .MakeGenericMethod(interfaceType, typeof(T));
+            return (T)create.Invoke(null, null);
+        }
+
+        private static void SetControllerField(string fieldName, object value)
+        {
+            const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            object controller = GetLobbyController();
+            FieldInfo field = controller.GetType().GetField(fieldName, F);
+            Assert.That(field, Is.Not.Null, $"Controller must expose the '{fieldName}' seam.");
+            field.SetValue(controller, value);
+            if (fieldName == "clipboard")
+            {
+                // Keep the default share service pointed at the injected clipboard too.
+                FieldInfo share = controller.GetType().GetField("shareService", F);
+                if (share != null && share.GetValue(controller) != null)
+                {
+                    share.SetValue(controller, Activator.CreateInstance(
+                        FindType("ARParty.Core.UI.SystemShareService"), value));
+                }
+            }
+        }
+
+        private static object GetLobbyController()
+        {
+            GameObject docGo = GameObject.Find("ARPartyUIToolkit");
+            Assert.That(docGo, Is.Not.Null);
+            return docGo.GetComponents<MonoBehaviour>()
+                .FirstOrDefault(b => b != null && b.GetType().Name == "ARPartyUIToolkitController");
+        }
+
+        private static string GetRoomCode()
+        {
+            VisualElement root = GetLobbyRoot();
+            return root.Q<Label>("RoomCodeLabel").text;
+        }
+
+        /// <summary>Real UI Toolkit tap: pointer down + up inside the element, as a finger does.</summary>
+        private static void SimulateTap(VisualElement element)
+        {
+            Rect bound = element.worldBound;
+            Assert.That(bound.width, Is.GreaterThan(0f), $"Tapped element '{element.name}' ({element.GetType().Name}) must be laid out.");
+            Vector2 position = bound.center;
+
+            var downEvent = new Event
+            {
+                type = EventType.MouseDown,
+                mousePosition = position,
+                button = 0,
+                clickCount = 1
+            };
+            using (PointerDownEvent down = PointerDownEvent.GetPooled(downEvent))
+            {
+                element.SendEvent(down);
+            }
+
+            var upEvent = new Event
+            {
+                type = EventType.MouseUp,
+                mousePosition = position,
+                button = 0,
+                clickCount = 1
+            };
+            using (PointerUpEvent up = PointerUpEvent.GetPooled(upEvent))
+            {
+                element.SendEvent(up);
+            }
         }
 
         // ---- Platform scene harness for lobby integration tests -------------------
@@ -566,9 +1361,10 @@ namespace ARParty.RCCar.Tests
         /// <summary>
         /// Puts the session into a deterministic host lobby without AR scanning:
         /// hosting the local room marks IsHost (which unlocks the game dropdown) and
-        /// gives the clipboard test a real 5-character room code.
+        /// gives the clipboard test a real 5-character room code. The lobby screen is
+        /// actually shown and laid out so taps land on real bounds.
         /// </summary>
-        private static void EnterHostLobby()
+        private static IEnumerator EnterHostLobby()
         {
             const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
             GameObject docGo = GameObject.Find("ARPartyUIToolkit");
@@ -589,8 +1385,14 @@ namespace ARParty.RCCar.Tests
             bool isHost = (bool)session.GetType().GetProperty("IsHost", F).GetValue(session);
             Assert.That(isHost, Is.True, "HostLocalRoom must make the local player the host.");
 
-            // Push the session change into the UI without changing match state.
-            controller.GetType().GetMethod("RefreshLobby", F).Invoke(controller, null);
+            // Show the lobby screen so the shipped layout is real (not display:none).
+            gameManager.GetType().GetMethod("EnterLobby", F).Invoke(gameManager, new object[] { "Player 1" });
+            yield return null;
+            yield return null;
+
+            var lobby = GetLobbyRoot().Q<VisualElement>("LobbyScreen");
+            Assert.That(lobby != null && !lobby.ClassListContains("hidden"), Is.True, "Lobby screen must be visible.");
+            Assert.That(lobby.worldBound.width, Is.GreaterThan(0f), "Lobby screen must be laid out.");
         }
 
         [UnityTearDown]
@@ -692,10 +1494,13 @@ namespace ARParty.RCCar.Tests
             Assert.That((string)sessionType.GetProperty("SelectedGameId").GetValue(session), Is.EqualTo("bubble_rain"));
 
             object guest = Activator.CreateInstance(sessionType);
-            Assert.That((bool)Invoke(guest, "TryJoinLocalRoom", "ABCDE"), Is.True);
+            string hostedCode = (string)sessionType.GetProperty("RoomCode").GetValue(session);
+            Assert.That((bool)Invoke(guest, "TryJoinLocalRoom", hostedCode), Is.True,
+                "Guest must join the live hosted room code.");
             Assert.That((bool)sessionType.GetProperty("IsHost").GetValue(guest), Is.False);
             Assert.That((bool)select.Invoke(guest, new object[] { "rc_sprint" }), Is.False);
             Assert.That((string)sessionType.GetProperty("SelectedGameId").GetValue(guest), Is.EqualTo("bubble_rain"));
+            Invoke(session, "LeaveRoom");
         }
 
         [Test]

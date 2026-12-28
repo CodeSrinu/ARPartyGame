@@ -28,7 +28,8 @@ namespace ARParty.Games.RCSprint
 
         public static Visuals Build(CourseDefinition definition, Material groundMaterial,
             Material lineMaterial, Material blockMaterial, Material wallMaterial,
-            Transform parent = null, string rootName = "RCSprint_CourseVisuals")
+            Transform parent = null, string rootName = "RCSprint_CourseVisuals",
+            bool overlayOnly = false)
         {
             if (definition == null) throw new ArgumentNullException(nameof(definition));
 
@@ -42,31 +43,44 @@ namespace ARParty.Games.RCSprint
             float cx = (min.x + max.x) * 0.5f;
             float cz = (min.y + max.y) * 0.5f;
 
-            // ---- Outer floor (extends beyond track, so the camera never sees void) ----
-            const float floorMargin = 3f;
-            var floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            floor.name = "Floor";
-            floor.transform.SetParent(root.transform, false);
-            floor.transform.localPosition = new Vector3(cx, 0f, cz);
-            floor.transform.localScale = new Vector3(
-                (width + floorMargin * 2f) / 10f, 1f, (depth + floorMargin * 2f) / 10f);
-            DestroyCollider(floor);
-            floor.GetComponent<MeshRenderer>().sharedMaterial = groundMaterial;
+            if (!overlayOnly)
+            {
+                // ---- Outer floor (extends beyond track, so the camera never sees void) ----
+                const float floorMargin = 3f;
+                var floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
+                floor.name = "Floor";
+                floor.transform.SetParent(root.transform, false);
+                floor.transform.localPosition = new Vector3(cx, 0f, cz);
+                floor.transform.localScale = new Vector3(
+                    (width + floorMargin * 2f) / 10f, 1f, (depth + floorMargin * 2f) / 10f);
+                DestroyCollider(floor);
+                floor.GetComponent<MeshRenderer>().sharedMaterial = groundMaterial;
 
-            // ---- Raised track surface ----
-            var track = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            track.name = "TrackSurface";
-            track.transform.SetParent(root.transform, false);
-            track.transform.localPosition = new Vector3(cx, 0.005f, cz);
-            track.transform.localScale = new Vector3(width + 0.04f, 0.01f, depth + 0.04f);
-            DestroyCollider(track);
-            track.GetComponent<MeshRenderer>().sharedMaterial = wallMaterial;
+                // ---- Raised track surface ----
+                var track = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                track.name = "TrackSurface";
+                track.transform.SetParent(root.transform, false);
+                track.transform.localPosition = new Vector3(cx, 0.005f, cz);
+                track.transform.localScale = new Vector3(width + 0.04f, 0.01f, depth + 0.04f);
+                DestroyCollider(track);
+                track.GetComponent<MeshRenderer>().sharedMaterial = wallMaterial;
 
-            // ---- Perimeter walls (low, non-collide visual only) ----
-            BuildWall(root.transform, new Vector3(min.x - 0.05f, 0.05f, cz), new Vector3(0.1f, 0.1f, depth), wallMaterial, "WallLeft");
-            BuildWall(root.transform, new Vector3(max.x + 0.05f, 0.05f, cz), new Vector3(0.1f, 0.1f, depth), wallMaterial, "WallRight");
-            BuildWall(root.transform, new Vector3(cx, 0.05f, max.y + 0.05f), new Vector3(width + 0.2f, 0.1f, 0.1f), wallMaterial, "WallFar");
-            BuildWall(root.transform, new Vector3(cx, 0.05f, min.y - 0.05f), new Vector3(width + 0.2f, 0.1f, 0.1f), lineMaterial, "WallStart");
+                // ---- Perimeter walls (low, non-collide visual only) ----
+                BuildWall(root.transform, new Vector3(min.x - 0.05f, 0.05f, cz), new Vector3(0.1f, 0.1f, depth), wallMaterial, "WallLeft");
+                BuildWall(root.transform, new Vector3(max.x + 0.05f, 0.05f, cz), new Vector3(0.1f, 0.1f, depth), wallMaterial, "WallRight");
+                BuildWall(root.transform, new Vector3(cx, 0.05f, max.y + 0.05f), new Vector3(width + 0.2f, 0.1f, 0.1f), wallMaterial, "WallFar");
+                BuildWall(root.transform, new Vector3(cx, 0.05f, min.y - 0.05f), new Vector3(width + 0.2f, 0.1f, 0.1f), lineMaterial, "WallStart");
+            }
+            else
+            {
+                // AR overlay: no virtual floor or walls, only race markings painted onto the
+                // real detected floor with thin edge lanes that mark the course bounds.
+                const float laneWidth = 0.025f;
+                BuildWall(root.transform, new Vector3(min.x, 0.004f, cz), new Vector3(laneWidth, 0.002f, depth), lineMaterial, "LaneLeft");
+                BuildWall(root.transform, new Vector3(max.x, 0.004f, cz), new Vector3(laneWidth, 0.002f, depth), lineMaterial, "LaneRight");
+                BuildWall(root.transform, new Vector3(cx, 0.004f, max.y), new Vector3(width, 0.002f, laneWidth), blockMaterial, "LaneFar");
+                BuildWall(root.transform, new Vector3(cx, 0.004f, min.y), new Vector3(width, 0.002f, laneWidth), lineMaterial, "LaneStart");
+            }
 
             // ---- Start line (white strip at start, across track width) ----
             var startLine = GameObject.CreatePrimitive(PrimitiveType.Cube);

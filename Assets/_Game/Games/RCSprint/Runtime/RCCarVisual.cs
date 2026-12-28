@@ -16,6 +16,7 @@ namespace ARParty.Games.RCSprint
         private readonly Transform[] steeredWheels;   // FL, FR
         private readonly Transform[] rollingWheels;  // FL, FR, BL, BR
         private readonly float wheelRadius;
+        private readonly float visualGroundOffset;
         private float rollAngle;
         private float lastResetSequence;
         private float lastSignedTravel;
@@ -83,6 +84,30 @@ namespace ARParty.Games.RCSprint
                 ? filter.sharedMesh.bounds.extents.y * scale
                 : 0.02f;
 
+            // Use tyre bounds rather than body bounds: bumpers and decorative meshes can
+            // extend lower than the tyres and otherwise make the wheels appear to float.
+            Transform originalParent = visualRoot.parent;
+            visualRoot.SetParent(null, true);
+            visualRoot.position = Vector3.zero;
+            visualRoot.rotation = Quaternion.identity;
+            float lowestY = 0f;
+            bool hasBounds = false;
+            foreach (Transform wheel in rollingWheels)
+            {
+                foreach (Renderer renderer in wheel.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (renderer == null) continue;
+                    float minY = renderer.bounds.min.y;
+                    if (!hasBounds || minY < lowestY)
+                    {
+                        lowestY = minY;
+                        hasBounds = true;
+                    }
+                }
+            }
+            visualGroundOffset = hasBounds ? -lowestY : 0f;
+            if (originalParent != null) visualRoot.SetParent(originalParent, false);
+
             lastResetSequence = motor.ResetSequence;
             SyncToMotor(motor, true);
         }
@@ -134,16 +159,8 @@ namespace ARParty.Games.RCSprint
         private void SyncToMotor(VehicleMotor motor, bool snap)
         {
             Rigidbody body = motor.Body;
-            if (snap)
-            {
-                visualRoot.position = body.position;
-                visualRoot.rotation = body.rotation;
-            }
-            else
-            {
-                visualRoot.position = body.position;
-                visualRoot.rotation = body.rotation;
-            }
+            visualRoot.position = body.position + body.rotation * Vector3.up * visualGroundOffset;
+            visualRoot.rotation = body.rotation;
         }
     }
 }

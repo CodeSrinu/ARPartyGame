@@ -1,6 +1,6 @@
 {
   "name": "ARParty.Games.RCSprint",
   "rootNamespace": "ARParty.Games.RCSprint",
-  "references": ["ARParty.RCCar.Client", "ARParty.RCCar.Sim"],
+  "references": ["ARParty.RCCar.Client", "ARParty.RCCar.Sim", "ARParty.Core.AR", "Unity.XR.ARFoundation", "Unity.XR.ARSubsystems", "Unity.XR.CoreUtils"],
   "autoReferenced": true
 }

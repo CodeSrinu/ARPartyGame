@@ -1,7 +1,7 @@
 {
   "name": "ARParty.Games.RCSprint.EditModeTests",
   "rootNamespace": "ARParty.Games.RCSprint.Tests",
-  "references": ["ARParty.Games.RCSprint", "UnityEngine.TestRunner", "UnityEditor.TestRunner"],
+  "references": ["ARParty.Games.RCSprint", "ARParty.Core.AR", "UnityEngine.TestRunner", "UnityEditor.TestRunner"],
   "includePlatforms": ["Editor"],
   "overrideReferences": true,
   "precompiledReferences": ["nunit.framework.dll"],

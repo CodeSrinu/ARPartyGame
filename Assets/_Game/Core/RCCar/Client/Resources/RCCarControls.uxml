@@ -2,25 +2,24 @@
     <Style src="../../../../UI/Toolkit/ARPartyTheme.uss" />
     <Style src="RCCarControls.uss" />
 
-    <ui:VisualElement name="RCCarControlsRoot" class="rc-controls">
-        <ui:VisualElement class="rc-thumb-zones">
-            <ui:VisualElement class="rc-zone rc-steer-zone">
+    <ui:VisualElement name="RCCarControlsRoot" class="rc-controls" picking-mode="Ignore">
+        <ui:VisualElement class="rc-thumb-zones" picking-mode="Ignore">
+            <!-- Bottom-left: steering wheel. The whole wheel art rotates with the drag angle. -->
+            <ui:VisualElement class="rc-zone rc-steer-zone" picking-mode="Ignore">
                 <ui:VisualElement name="SteerWheel" class="rc-steer-wheel">
-                    <ui:VisualElement class="rc-wheel-ring" picking-mode="Ignore" />
-                    <ui:VisualElement class="rc-wheel-spoke-h" picking-mode="Ignore" />
-                    <ui:VisualElement class="rc-wheel-spoke-v" picking-mode="Ignore" />
+                    <ui:VisualElement class="rc-wheel-art" picking-mode="Ignore" />
                     <ui:VisualElement name="SteerWheelKnob" class="rc-wheel-knob" picking-mode="Ignore" />
-                    <ui:VisualElement class="rc-wheel-center-dot" picking-mode="Ignore" />
                 </ui:VisualElement>
             </ui:VisualElement>
 
-            <ui:VisualElement class="rc-zone rc-pedal-zone">
-                <ui:VisualElement class="rc-pedal-row">
+            <!-- Bottom-right: brake (left, slate) and accelerator (right, orange). -->
+            <ui:VisualElement class="rc-zone rc-pedal-zone" picking-mode="Ignore">
+                <ui:VisualElement class="rc-pedal-row" picking-mode="Ignore">
                     <ui:VisualElement name="BrakeButton" class="rc-pedal rc-brake">
-                        <ui:Label text="BRAKE" class="rc-pedal-label" picking-mode="Ignore" />
+                        <ui:VisualElement class="rc-pedal-art rc-brake-art" picking-mode="Ignore" />
                     </ui:VisualElement>
                     <ui:VisualElement name="GasButton" class="rc-pedal rc-gas">
-                        <ui:Label text="GAS" class="rc-pedal-label" picking-mode="Ignore" />
+                        <ui:VisualElement class="rc-pedal-art rc-gas-art" picking-mode="Ignore" />
                     </ui:VisualElement>
                 </ui:VisualElement>
             </ui:VisualElement>

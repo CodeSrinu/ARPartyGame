@@ -55,6 +55,7 @@ namespace ARParty.RCCar.Sim
         public float SteeringRadians => steeringRadians;
         public uint ResetSequence => resetSequence;
         public float MaxSpeedMetresPerSecond => maxSpeed;
+        public int LastGroundProbeHits { get; private set; }
 
         public VehicleMotor(VehicleConfig config, Rigidbody body, Collider chassisCollider,
             Vector3 startPosition, Quaternion startRotation)
@@ -303,6 +304,7 @@ namespace ARParty.RCCar.Sim
             float probeDistance = halfChassisHeight + 0.03f;
             int count = Physics.RaycastNonAlloc(worldCenter, Vector3.down, groundHits, probeDistance,
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            LastGroundProbeHits = count;
             for (int i = 0; i < count; i++)
             {
                 RaycastHit hit = groundHits[i];
@@ -310,6 +312,24 @@ namespace ARParty.RCCar.Sim
                 if (hit.normal.y > 0.5f) return true;
             }
 
+            return false;
+        }
+
+        /// <summary>Diagnostic probe: returns the first non-self collider below the chassis.</summary>
+        public bool TryProbeGround(out RaycastHit hit)
+        {
+            Vector3 localCenter = chassisCollider is BoxCollider box ? box.center : new Vector3(0f, halfChassisHeight, 0f);
+            Vector3 worldCenter = body.position + body.rotation * localCenter;
+            float distance = halfChassisHeight + 0.25f;
+            RaycastHit[] hits = Physics.RaycastAll(worldCenter, Vector3.down, distance,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hits.Length; i++)
+            {
+                if (hits[i].collider == chassisCollider) continue;
+                hit = hits[i];
+                return true;
+            }
+            hit = default;
             return false;
         }
 

@@ -67,6 +67,43 @@ namespace ARParty.Games.RCSprint
         public const float DefaultGroundStaticFriction = 0f;
         public const float DefaultBlockFriction = 0.05f;
 
+
+        /// <summary>
+        /// Bounded zero-friction slab for AR free-driving: keeps the car supported on the
+        /// confirmed floor height without race obstacles or automatic reset boundaries.
+        /// </summary>
+        public static CourseRuntime BuildFreeDriveGround(Vector3 centerLocal, float widthMetres,
+            float depthMetres, Transform parent = null, string rootName = "RCCar_FreeDriveGround")
+        {
+            if (!(widthMetres > 0f) || !(depthMetres > 0f))
+                throw new ArgumentOutOfRangeException(nameof(widthMetres), "Free-drive ground must have positive dimensions.");
+
+            var groundMaterial = new PhysicsMaterial("RCAutoGround")
+            {
+                dynamicFriction = DefaultGroundDynamicFriction,
+                staticFriction = DefaultGroundStaticFriction,
+                bounciness = 0f,
+                frictionCombine = PhysicsMaterialCombine.Minimum,
+                bounceCombine = PhysicsMaterialCombine.Minimum
+            };
+
+            var root = new GameObject(rootName);
+            if (parent != null) root.transform.SetParent(parent, false);
+            root.transform.localPosition = Vector3.zero;
+            root.transform.localRotation = Quaternion.identity;
+            root.transform.localScale = Vector3.one;
+
+            var groundObject = new GameObject("Ground");
+            groundObject.transform.SetParent(root.transform, false);
+            groundObject.transform.localPosition = centerLocal + Vector3.down * (GroundThicknessMetres * 0.5f);
+            var groundCollider = groundObject.AddComponent<BoxCollider>();
+            groundCollider.size = new Vector3(widthMetres, GroundThicknessMetres, depthMetres);
+            groundCollider.contactOffset = 0.001f;
+            groundCollider.sharedMaterial = groundMaterial;
+
+            return new CourseRuntime(root, groundCollider, new List<BoxCollider>(), groundMaterial, null, true, false);
+        }
+
         public static CourseRuntime Build(CourseDefinition definition,
             PhysicsMaterial groundMaterial = null,
             PhysicsMaterial blockMaterial = null,
