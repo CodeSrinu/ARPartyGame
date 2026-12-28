@@ -63,10 +63,13 @@ namespace ARParty.Games.RCSprint
         private LineRenderer placementArrowLine;
 
         private Pose pendingPose;
+        private Vector3? rejectedPosition;
         private ARPlane pendingPlane;
         private bool placementValid;
         private string placementHint = "Point the camera at a clear patch of floor";
         private bool trackingLost;
+        public bool MenuPaused { get; set; }
+        public RoomArena Arena { get; private set; }
         private string trackingMessage = "";
 
         private Camera arCamera;
@@ -86,8 +89,27 @@ namespace ARParty.Games.RCSprint
         public string PlacementHint => placementHint;
         public bool IsTrackingLost => trackingLost;
         public string TrackingMessage => trackingMessage;
-        public string CameraViewLabel => sandbox != null && sandbox.View == RCSprintSandbox.CameraView.Roof ? "ROOF" : "CHASE";
-        public bool SupportsCameraSwitch => mode == HostMode.Virtual;
+        public string CameraViewLabel => sandbox == null
+            ? "AR"
+            : CameraLabelFor(sandbox.View, sandbox.IsARMode);
+
+        /// <summary>
+        /// Player-facing camera label. In AR mode virtual views are explicitly marked
+        /// "VIRTUAL" because they show the sandbox world, not the real room feed.
+        /// </summary>
+        public static string CameraLabelFor(RCSprintSandbox.CameraView view, bool isArMode)
+        {
+            switch (view)
+            {
+                case RCSprintSandbox.CameraView.AR:
+                    return "AR";
+                case RCSprintSandbox.CameraView.Cockpit:
+                    return isArMode ? "VIRTUAL · COCKPIT" : "COCKPIT";
+                default:
+                    return isArMode ? "VIRTUAL · CHASE" : "CHASE";
+            }
+        }
+        public bool SupportsCameraSwitch => mode == HostMode.Virtual || mode == HostMode.DrivingAR;
 
         /// <summary>UI hook: latest speed in m/s.</summary>
         public float SpeedMetresPerSecond => sandbox != null ? sandbox.SpeedMetresPerSecond : 0f;
@@ -107,10 +129,42 @@ namespace ARParty.Games.RCSprint
             remove { if (sandbox != null) sandbox.OnFinished -= value; }
         }
 
+        private System.Action<float> impactHandlers;
+        private System.Action<float> boundaryImpactHandlers;
+
         public event System.Action<float> OnImpact
         {
-            add { if (sandbox != null) sandbox.OnImpact += value; }
-            remove { if (sandbox != null) sandbox.OnImpact -= value; }
+            add
+            {
+                impactHandlers += value;
+                if (sandbox != null) sandbox.OnImpact += value;
+            }
+            remove
+            {
+                impactHandlers -= value;
+                if (sandbox != null) sandbox.OnImpact -= value;
+            }
+        }
+
+        public event System.Action<float> OnBoundaryImpact
+        {
+            add
+            {
+                boundaryImpactHandlers += value;
+                if (sandbox != null) sandbox.OnBoundaryImpact += value;
+            }
+            remove
+            {
+                boundaryImpactHandlers -= value;
+                if (sandbox != null) sandbox.OnBoundaryImpact -= value;
+            }
+        }
+
+        private void HookSandboxEvents()
+        {
+            if (sandbox == null) return;
+            if (impactHandlers != null) sandbox.OnImpact += impactHandlers;
+            if (boundaryImpactHandlers != null) sandbox.OnBoundaryImpact += boundaryImpactHandlers;
         }
 
         private void Awake()
@@ -349,6 +403,13 @@ namespace ARParty.Games.RCSprint
             Ray centerRay = arCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
             if (roomScanner.TryGetFloorPlacement(centerRay, out Pose pose, out ARPlane plane, out string reason))
             {
+                if (rejectedPosition.HasValue && Vector3.Distance(rejectedPosition.Value, pose.position) < .08f)
+                {
+                    placementValid = false;
+                    placementHint = "Aim farther inside a clear floor patch";
+                    return;
+                }
+                rejectedPosition = null;
                 pendingPose = pose;
                 pendingPlane = plane;
                 placementValid = true;
@@ -402,6 +463,15 @@ namespace ARParty.Games.RCSprint
                     Debug.Log("RCSprintSandboxHost: AR anchor created at " + pose.position);
                 }
 
+                Arena = RoomArena.Capture(roomScanner, plane, anchorTransform);
+                if (!Arena.Fits(Vector2.zero))
+                {
+                    ReleaseAnchor();
+                    placementValid = false;
+                    rejectedPosition = pose.position;
+                    placementHint = "Aim farther inside a clear floor patch";
+                    return false;
+                }
                 StartARSandbox(anchorTransform);
                 placementHint = "Course placed";
                 Debug.Log("RCSprintSandboxHost: placement complete - driving mode active");
@@ -410,6 +480,7 @@ namespace ARParty.Games.RCSprint
             catch (Exception ex)
             {
                 Debug.LogError("RCSprintSandboxHost: placement failed: " + ex);
+                DisposeSandbox();
                 placementHint = "Could not place the course - try again";
                 ReleaseAnchor();
                 return false;
@@ -429,9 +500,17 @@ namespace ARParty.Games.RCSprint
                 Vector3.zero, Quaternion.identity, motorLoopClip,
                 anchorParent, arMode: true);
 
+            Arena.Build(sandbox.Root.transform);
+            // Keep Bubble Rain's raw meshes out of the RC solver.
+            foreach (var tracked in roomScanner.CurrentPlanes())
+                if (tracked.TryGetComponent<MeshCollider>(out var mesh) && mesh.enabled)
+                    Physics.IgnoreCollision(sandbox.Motor.Collider,mesh);
+            Physics.SyncTransforms();
+            Debug.Log($"RC arena: {Arena.Floor.Count} floor edges, {Arena.Lines.Count-Arena.Floor.Count} obstacle segments.");
             // Guarantee zero scan grids/plane meshes survive into driving.
             roomScanner?.LockScan();
 
+            HookSandboxEvents();
             sandbox.BindTo(simWorld);
             mode = HostMode.DrivingAR;
             trackingLost = false;
@@ -505,6 +584,7 @@ namespace ARParty.Games.RCSprint
                 carBodyMaterial, carGlassMaterial, inputRouter,
                 origin, Quaternion.identity, motorLoopClip);
 
+            HookSandboxEvents();
             sandbox.BindTo(simWorld);
         }
 
@@ -527,7 +607,9 @@ namespace ARParty.Games.RCSprint
             }
 
             if (sandbox == null) return;
+            sandbox.Paused = trackingLost || MenuPaused;
             sandbox.UpdatePresentation(Time.deltaTime);
+            if (guest!=null) guestVisual.Update(guest,guest.SteeringRadians*Mathf.Rad2Deg/35f,Time.deltaTime);
             MaybeLogDriveDiagnostics();
         }
 
@@ -571,6 +653,8 @@ namespace ARParty.Games.RCSprint
                       " speed=" + active.SpeedMetresPerSecond.ToString("F2") +
                       " velocity=" + body.linearVelocity.ToString("F2") +
                       " position=" + body.position.ToString("F3") +
+                      " camera=" + active.View +
+                      " lastImpact=" + active.LastImpactSummary +
                       " groundHit=" + groundInfo);
         }
 
@@ -585,8 +669,96 @@ namespace ARParty.Games.RCSprint
             if (placementPreviewMaterial != null) Destroy(placementPreviewMaterial);
         }
 
+        // The lobby owns the optional listener across restarts.
+        public LocalDriveLink GuestLink { get; set; }
+        private VehicleMotor guest;
+        private RCCarVisual guestVisual;
+        private float nextSnapshot;
+        private string mapJson;
+
+        private void FixedUpdate()
+        {
+            if (GuestLink == null || sandbox == null) return;
+            if (!GuestLink.Read(out int turn,out int drive))
+            {
+                RemoveDriver();
+                return;
+            }
+            var frame=sandbox.Root.transform;
+            if (guest == null)
+            {
+                for (int i=0;i<16;i++)
+                {
+                    float angle = Mathf.PI*i/8;
+                    var p=new Vector2(.35f*Mathf.Cos(angle),.35f*Mathf.Sin(angle));
+                    if (Arena != null && !Arena.Fits(p)) continue;
+                    var start=frame.TransformPoint(new Vector3(p.x,0,p.y));
+                    if (Vector3.Distance(start,sandbox.Motor.Body.position)<.32f ||
+                        Physics.CheckBox(start+Vector3.up*.04f,new Vector3(.07f,.026f,.135f),frame.rotation,
+                            Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore)) continue;
+                    guest=VehicleFactory.Create(vehicleConfig,start,frame.rotation,null,frame,name:"GuestCar");
+                    guest.Body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
+                    guestVisual=new RCCarVisual(carVisualPrefab,vehicleConfig,guest,carBodyMaterial,carGlassMaterial,frame);
+                    if (roomScanner != null)
+                        foreach(var plane in roomScanner.CurrentPlanes())
+                            if(plane.TryGetComponent<MeshCollider>(out var mesh) && mesh.enabled)
+                                Physics.IgnoreCollision(guest.Collider,mesh);
+                    var flag=GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    flag.GetComponent<Collider>().enabled=false;
+                    flag.transform.SetParent(guest.Body.transform,false);
+                    flag.transform.localPosition=Vector3.up*.122f;
+                    flag.transform.localScale=Vector3.one*.028f;
+                    flag.GetComponent<Renderer>().sharedMaterial=lineMaterial;
+                    break;
+                }
+                if(guest == null) return;
+            }
+            if (sandbox.Paused || MenuPaused || trackingLost)
+            {
+                guest.Body.linearVelocity=Vector3.zero;
+                guest.Body.angularVelocity=Vector3.zero;
+            }
+            else guest.Apply(new DriveCommand(simWorld.Tick,turn,drive,0),Time.fixedDeltaTime);
+            if(Time.unscaledTime < nextSnapshot) return;
+            nextSnapshot=Time.unscaledTime+.05f;
+            if(mapJson==null)
+            {
+                var walls=new List<string>();
+                foreach(var box in frame.GetComponentsInChildren<BoxCollider>())
+                {
+                    if(box.attachedRigidbody!=null || box.name=="Ground") continue;
+                    var v=box.size.x>box.size.z ? Vector3.right*box.size.x*.5f : Vector3.forward*box.size.z*.5f;
+                    var a=frame.InverseTransformPoint(box.transform.TransformPoint(-v));
+                    var b=frame.InverseTransformPoint(box.transform.TransformPoint(v));
+                    int edge=box.GetComponent<VirtualBoundaryMarker>()!=null ? 1:0;
+                    walls.Add(FormattableString.Invariant($"[{a.x:F3},{a.z:F3},{b.x:F3},{b.z:F3},{edge}]"));
+                }
+                mapJson=string.Join(",",walls);
+            }
+            string PoseOf(Rigidbody car)
+            {
+                var p=frame.InverseTransformPoint(car.position);
+                var yaw=(Quaternion.Inverse(frame.rotation)*car.rotation).eulerAngles.y;
+                return FormattableString.Invariant($"[{p.x:F3},{p.z:F3},{yaw:F1}]");
+            }
+            GuestLink.Snapshot="{\"paused\":"+(sandbox.Paused?"true":"false")+",\"cars\":["+PoseOf(sandbox.Motor.Body)+","+PoseOf(guest.Body)+"],\"lines\":["+mapJson+"]}";
+        }
+
+        private void RemoveDriver()
+        {
+            if(guest==null) return;
+            guestVisual.Dispose();
+            VehicleFactory.Destroy(guest);
+            guest=null;
+            guestVisual=null;
+            if(GuestLink!=null) GuestLink.Snapshot="{}";
+        }
+
         private void DisposeSandbox()
         {
+            RemoveDriver();
+            mapJson=null;
+            Arena=null;
             if (sandbox != null)
             {
                 if (simWorld != null) simWorld.Unbind(sandbox);
@@ -619,7 +791,7 @@ namespace ARParty.Games.RCSprint
             sandbox?.ResetCar();
         }
 
-        /// <summary>UI hook: toggle the chase / roof camera.</summary>
+        /// <summary>UI hook: cycle AR / virtual chase / virtual roof camera views.</summary>
         public void CycleCamera()
         {
             sandbox?.CycleCamera();

@@ -18,28 +18,96 @@ namespace ARParty.Games.RCSprint
         private readonly CourseVisualBuilder.Visuals courseVisuals;
         private readonly VehicleMotor motor;
         private readonly RCCarVisual carVisual;
-        private readonly GameObject cameraRoot;
-        private readonly Camera chaseCamera;
+        private GameObject cameraRoot;
+        private GameObject modelRoom, dashboard;
+        private readonly Material virtualGround, virtualWall, virtualTrim;
+        private static Mesh cube;
+        static Transform Trim(Transform parent, Vector3 pos, Vector3 size, Material material)
+        {
+            if (cube == null)
+            {
+                var prototype = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                prototype.SetActive(false);
+                cube = prototype.GetComponent<MeshFilter>().sharedMesh;
+                UnityEngine.Object.Destroy(prototype);
+            }
+            var go = new GameObject("Trim");
+            go.transform.SetParent(parent,false);
+            go.transform.localPosition = pos;
+            go.transform.localScale = size;
+            go.AddComponent<MeshFilter>().sharedMesh = cube;
+            go.AddComponent<MeshRenderer>().sharedMaterial = material;
+            return go.transform;
+        }
+
+        void BuildReplica()
+        {
+            modelRoom = new GameObject("Virtual arena");
+            modelRoom.transform.SetParent(Root.transform,false);
+            Trim(modelRoom.transform,new Vector3(0,-.007f,.5f),new Vector3(6,.01f,6),virtualGround);
+            for (int i=-5;i<=5;i++)
+            {
+                Trim(modelRoom.transform,new Vector3(i*.5f,-.001f,.5f),new Vector3(.006f,.001f,6),virtualTrim);
+                Trim(modelRoom.transform,new Vector3(0,-.001f,i*.5f+.5f),new Vector3(6,.001f,.006f),virtualTrim);
+            }
+            foreach (var box in Root.GetComponentsInChildren<BoxCollider>())
+            {
+                if (box.name!="DetectedSurface" && box.name!="ScanEdge" &&
+                    box.GetComponent<VirtualBoundaryMarker>()==null) continue;
+                var rail = Trim(modelRoom.transform,Root.transform.InverseTransformPoint(box.transform.position),
+                    new Vector3(box.size.x,.055f,box.size.z),virtualWall);
+                rail.localRotation = Quaternion.Inverse(Root.transform.rotation)*box.transform.rotation;
+                rail.localPosition = new Vector3(rail.localPosition.x,.0275f,rail.localPosition.z);
+                Trim(rail,new Vector3(0,.5f,0),new Vector3(1,.07f,1),virtualTrim);
+            }
+        }
+        void ConfigureView()
+        {
+            bool cockpit = View == CameraView.Cockpit;
+            if (arMode && View != CameraView.AR && modelRoom == null) BuildReplica();
+            if (modelRoom != null) modelRoom.SetActive(View != CameraView.AR);
+            carVisual.Root.SetActive(!cockpit);
+            if (cockpit && dashboard == null)
+            {
+                dashboard = new GameObject("Dash");
+                dashboard.transform.SetParent(cameraRoot.transform,false);
+                Trim(dashboard.transform,new Vector3(0,-.029f,.05f),new Vector3(.19f,.02f,.021f),virtualGround);
+                Trim(dashboard.transform,new Vector3(0,-.019f,.048f),new Vector3(.13f,.001f,.004f),virtualTrim);
+                foreach(int side in new[]{-1,1})
+                    Trim(dashboard.transform,new Vector3(side*.049f,0,.052f),new Vector3(.004f,.07f,.006f),virtualWall).localRotation=Quaternion.Euler(0,0,side*15);
+            }
+            if (dashboard != null) dashboard.SetActive(cockpit);
+        }
+        private Camera chaseCamera;
         private readonly AudioSource motorAudio;
+        private readonly AudioSource impactAudio;
+        private readonly AudioClip impactClip;
+        private readonly VehicleImpactSensor impactSensor;
 
         /// <summary>
-        /// The imported Stylized Vehicles car has no cockpit interior, so the second view is a
-        /// tighter roof camera rather than a true first-person cockpit.
+        /// Camera views. AR keeps the tracked phone camera (default in AR free-drive). Chase is
+        /// a virtual third-person view and Cockpit is the closest virtual onboard approximation:
+        /// the imported SportCar2 model has no seats/dashboard/interior, so a true cockpit view
+        /// is not possible and the roof view renders the clearly virtual car/world instead.
         /// </summary>
         public enum CameraView
         {
-            Chase = 0,
-            Roof = 1
+            AR = 0,
+            Chase = 1,
+            Cockpit = 2
         }
+
+        public const float ImpactRateLimitSeconds = 0.3f;
 
         private readonly float finishZ;
         private readonly bool arMode;
         private bool finished;
         private float audioPitchIdle;
-        private int lastImpactTick;
+        private int currentTick;
+        private int lastImpactTick = -1;
         private float topSpeedThisRun;
-        private float lastSpeed;
         private DriveCommand lastCommand;
+        private bool cameraPositionInitialized;
 
         /// <summary>Layer used to isolate the virtual sandbox world from the AR camera (legacy fallback).</summary>
         public const int ARLayer = 31;
@@ -48,14 +116,23 @@ namespace ARParty.Games.RCSprint
         public RCCarInputRouter Input { get; private set; }
         public VehicleMotor Motor => motor;
         public bool IsARMode => arMode;
-        /// <summary>AR free-drive uses the tracked AR camera only; chase/roof switching is virtual-only.</summary>
-        public bool SupportsCameraSwitch => !arMode;
+        /// <summary>Camera switching is available in AR free-drive and the virtual fallback.</summary>
+        public bool SupportsCameraSwitch => true;
         public bool Paused { get; set; }
         /// <summary>Motor loop source (2D so it stays audible as the phone moves away from the car).</summary>
         public AudioSource MotorAudioSource => motorAudio;
+        /// <summary>Short impact thump source (2D, rate-limited with the impact events).</summary>
+        public AudioSource ImpactAudioSource => impactAudio;
+        public bool HasImpactAudioClip => impactClip != null;
         public float SpeedMetresPerSecond { get; private set; }
         public bool Finished => finished;
         public DriveCommand LastCommand => lastCommand;
+        public float LastImpactSpeed { get; private set; }
+        public bool LastImpactWasBoundary { get; private set; }
+        public string LastImpactSummary { get; private set; } = "none";
+        public int ObstacleImpactCount { get; private set; }
+        public int BoundaryImpactCount { get; private set; }
+        public int ImpactAudioPlayCount { get; private set; }
 
         /// <summary>Raised with speed in m/s whenever the sandbox ticks (50 Hz).</summary>
         public event Action<float> OnSpeedChanged;
@@ -63,8 +140,11 @@ namespace ARParty.Games.RCSprint
         /// <summary>Raised once when the car crosses the finish line.</summary>
         public event Action OnFinished;
 
-        /// <summary>Raised on hard obstacle impacts (rate-limited feedback).</summary>
+        /// <summary>Raised on actual obstacle contact impacts (rate-limited feedback).</summary>
         public event Action<float> OnImpact;
+
+        /// <summary>Raised when the car touches the invisible virtual driving boundary (rate-limited).</summary>
+        public event Action<float> OnBoundaryImpact;
 
         public RCSprintSandbox(CourseDefinition definition, VehicleConfig config,
             GameObject carPrefab, Material groundMaterial, Material lineMaterial,
@@ -84,6 +164,9 @@ namespace ARParty.Games.RCSprint
             this.definition = definition;
             this.config = config;
             this.arMode = arMode;
+            virtualGround = groundMaterial;
+            virtualWall = wallMaterial;
+            virtualTrim = lineMaterial;
             Input = input;
             finishZ = definition.finishZMetres;
 
@@ -132,32 +215,26 @@ namespace ARParty.Games.RCSprint
             motor = VehicleFactory.Create(config, worldStartPosition, worldStartRotation,
                 soloBounds, Root.transform, name: "RCSprint_Vehicle");
             motor.SetStartPose(worldStartPosition, worldStartRotation);
+            if (arMode) motor.Body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
 
             carVisual = new RCCarVisual(carPrefab, config, motor, carBodyMaterial, carGlassMaterial, Root.transform);
 
+            // Real contact-based collision sensor on the physics body.
+            impactSensor = motor.Body.gameObject.AddComponent<VehicleImpactSensor>();
+            impactSensor.Impact += HandleVehicleImpact;
+
             if (!arMode)
             {
-                // ---- Virtual sandbox chase camera (AR mode renders through the tracked AR camera) ----
-                cameraRoot = new GameObject("ChaseCamera");
-                cameraRoot.transform.SetParent(Root.transform, false);
-                chaseCamera = cameraRoot.AddComponent<Camera>();
-                chaseCamera.clearFlags = CameraClearFlags.SolidColor;
-                chaseCamera.backgroundColor = HexColor("#0B1120");
-                chaseCamera.fieldOfView = 60f;
-                chaseCamera.nearClipPlane = 0.01f;
-                chaseCamera.farClipPlane = 60f;
-                chaseCamera.depth = 10f;
-                chaseCamera.cullingMask = ~0;
-                if (UnityEngine.Object.FindAnyObjectByType<AudioListener>() == null)
-                {
-                    cameraRoot.AddComponent<AudioListener>();
-                }
+                // Virtual sandbox creates its chase camera up front. AR mode creates the virtual
+                // camera lazily only when the player switches away from the tracked AR view.
+                CreateVirtualCamera();
             }
             else
             {
                 cameraRoot = null;
                 chaseCamera = null;
             }
+            View = arMode ? CameraView.AR : CameraView.Chase;
 
             // ---- Motor audio on the car ----
             var audioGo = new GameObject("MotorAudio");
@@ -177,26 +254,94 @@ namespace ARParty.Games.RCSprint
                 motorAudio.volume = 0f;
             }
 
+            // ---- Impact audio (procedural short thump, 2D so it is audible near the phone) ----
+            var impactAudioGo = new GameObject("ImpactAudio");
+            impactAudioGo.transform.SetParent(Root.transform, false);
+            impactAudio = impactAudioGo.AddComponent<AudioSource>();
+            impactAudio.playOnAwake = false;
+            impactAudio.loop = false;
+            impactAudio.spatialBlend = 0f;
+            impactClip = CreateImpactClip();
+            impactAudio.clip = impactClip;
+
             audioPitchIdle = 0.8f;
             lastImpactTick = -1;
         }
 
+        /// <summary>Virtual render camera (chase/roof). Null in AR mode until a virtual view is chosen.</summary>
         public Camera ChaseCamera => chaseCamera;
-        public CameraView View { get; private set; } = CameraView.Chase;
+        public CameraView View { get; private set; }
+        /// <summary>True while a virtual camera is rendering instead of the tracked AR camera.</summary>
+        public bool IsVirtualViewActive => View != CameraView.AR && chaseCamera != null && chaseCamera.enabled;
 
-        /// <summary>Switch between the chase camera and the closer roof camera.</summary>
+        /// <summary>Cycle camera views without touching vehicle physics, input or AR tracking.</summary>
         public CameraView CycleCamera()
         {
-            View = View == CameraView.Chase ? CameraView.Roof : CameraView.Chase;
+            if (View == CameraView.AR) SetCameraView(CameraView.Chase);
+            else if (View == CameraView.Chase) SetCameraView(CameraView.Cockpit);
+            else SetCameraView(arMode ? CameraView.AR : CameraView.Chase);
             return View;
+        }
+
+        /// <summary>
+        /// Select a camera view. Switching only changes camera visibility/pose; the Rigidbody,
+        /// motor state, input router and AR anchor/tracking are left untouched.
+        /// </summary>
+        public void SetCameraView(CameraView view)
+        {
+            if (view == CameraView.AR && !arMode) view = CameraView.Chase;
+            View = view;
+            if (view != CameraView.AR) EnsureVirtualCamera();
+            ConfigureView();
+
+            if (View == CameraView.AR)
+            {
+                if (chaseCamera != null) chaseCamera.enabled = false;
+                cameraPositionInitialized = false;
+                return;
+            }
+
+            EnsureVirtualCamera();
+            if (chaseCamera != null)
+            {
+                chaseCamera.enabled = true;
+                UpdateChaseCamera(0f, true);
+            }
+        }
+
+        private void CreateVirtualCamera()
+        {
+            cameraRoot = new GameObject("ChaseCamera");
+            cameraRoot.transform.SetParent(Root.transform, false);
+            chaseCamera = cameraRoot.AddComponent<Camera>();
+            chaseCamera.clearFlags = CameraClearFlags.SolidColor;
+            chaseCamera.backgroundColor = HexColor("#0B1120");
+            chaseCamera.fieldOfView = 60f;
+            chaseCamera.nearClipPlane = 0.01f;
+            chaseCamera.farClipPlane = 60f;
+            chaseCamera.depth = 10f;
+            chaseCamera.cullingMask = ~0;
+            if (UnityEngine.Object.FindAnyObjectByType<AudioListener>() == null)
+            {
+                cameraRoot.AddComponent<AudioListener>();
+            }
+            cameraPositionInitialized = false;
+        }
+
+        private void EnsureVirtualCamera()
+        {
+            if (chaseCamera == null) CreateVirtualCamera();
         }
 
         /// <summary>Reset the car to the start line and clear the run state.</summary>
         public void ResetCar()
         {
+            if (arMode) motor.SetStartPose(Root.transform.position, Root.transform.rotation);
             motor.ResetToStart();
             finished = false;
             topSpeedThisRun = 0f;
+            lastImpactTick = -1;
+            cameraPositionInitialized = false;
         }
 
         /// <summary>Bind this sandbox to the global fixed-tick host.</summary>
@@ -216,6 +361,7 @@ namespace ARParty.Games.RCSprint
 
         public void SimTick(uint tick, float dt)
         {
+            currentTick = (int)tick;
             if (Paused)
             {
                 // Tracking loss / invalid anchor: freeze the car safely in place and stop
@@ -241,7 +387,25 @@ namespace ARParty.Games.RCSprint
 
             DriveCommand command = Input.Sample(tick);
             lastCommand = command;
-            motor.Apply(command, dt);
+
+            // Brake pedal doubles as reverse once the car has come to rest (Dr. Driving style):
+            // while still rolling forward it only brakes; at standstill holding brake requests
+            // reverse through the motor's existing stop-delay path, so the car can back away
+            // from an obstacle. Gas still has priority when pressed together.
+            DriveCommand motorCommand = command;
+            if (command.Brake > 0.1f && command.Throttle <= 0.001f && !command.ResetRequested)
+            {
+                Vector3 forward = motor.Body.transform.forward;
+                forward.y = 0f;
+                if (forward.sqrMagnitude > 1e-6f) forward.Normalize();
+                float forwardSpeed = Vector3.Dot(motor.Body.linearVelocity, forward);
+                if (forwardSpeed <= VehicleMotor.StopSpeedMetresPerSecond + 0.02f)
+                {
+                    motorCommand = new DriveCommand(tick, command.Steer, -Mathf.Clamp01(command.Brake), 0f, false);
+                }
+            }
+
+            motor.Apply(motorCommand, dt);
 
             Rigidbody body = motor.Body;
             Vector3 flat = body.linearVelocity;
@@ -260,18 +424,90 @@ namespace ARParty.Games.RCSprint
                     OnFinished?.Invoke();
                 }
             }
+        }
 
-            // Impact feedback from sudden velocity loss (rate-limited to once per 0.3 s).
-            if (tick - lastImpactTick > (uint)(0.3f / dt))
+        private void HandleVehicleImpact(VehicleImpact impact)
+        {
+            if (Paused) return;
+
+            // Rate-limit repeated contact events (pushing into a wall, bounce chatter) using
+            // simulation ticks so manual Physics.Simulate tests and real time behave alike.
+            int minGapTicks = Mathf.Max(1, Mathf.RoundToInt(ImpactRateLimitSeconds / SimWorld.TickSeconds));
+            if (lastImpactTick >= 0 && currentTick - lastImpactTick < minGapTicks) return;
+            lastImpactTick = currentTick;
+
+            LastImpactSpeed = impact.Speed;
+            LastImpactWasBoundary = impact.IsVirtualBoundary;
+            LastImpactSummary = (impact.IsVirtualBoundary ? "virtual-boundary" : "obstacle") +
+                                ":" + impact.OtherName +
+                                "@" + impact.Point.ToString("F2") +
+                                " speed=" + impact.Speed.ToString("F2");
+
+            float normalized = Mathf.Clamp01(impact.Speed /
+                Mathf.Max(0.1f, config.maxSpeedMetresPerSecond));
+            PlayImpactAudio(normalized, impact.IsVirtualBoundary);
+
+            if (impact.IsVirtualBoundary)
             {
-                float speedNow = flat.magnitude;
-                if (speedNow > 0.15f && speedNow < lastSpeed - 0.12f)
-                {
-                    lastImpactTick = (int)tick;
-                    OnImpact?.Invoke(speedNow);
-                }
+                BoundaryImpactCount++;
+                OnBoundaryImpact?.Invoke(impact.Speed);
             }
-            lastSpeed = flat.magnitude;
+            else
+            {
+                ObstacleImpactCount++;
+                OnImpact?.Invoke(impact.Speed);
+                VibrateImpact(impact.Speed);
+            }
+        }
+
+        private void PlayImpactAudio(float normalizedSpeed, bool isBoundary)
+        {
+            if (impactAudio == null || impactClip == null) return;
+
+            impactAudio.pitch = isBoundary
+                ? 0.8f
+                : Mathf.Lerp(1.15f, 0.9f, normalizedSpeed);
+            float volume = isBoundary
+                ? 0.35f
+                : Mathf.Lerp(0.45f, 0.9f, normalizedSpeed);
+            impactAudio.PlayOneShot(impactClip, volume);
+            ImpactAudioPlayCount++;
+        }
+
+        private static void VibrateImpact(float speed)
+        {
+#if UNITY_ANDROID || UNITY_IOS
+            if (!Application.isEditor && speed >= 0.35f)
+            {
+                Handheld.Vibrate();
+            }
+#endif
+        }
+
+        private static AudioClip CreateImpactClip()
+        {
+            const int sampleRate = 22050;
+            const float duration = 0.14f;
+            int sampleCount = Mathf.Max(1, Mathf.RoundToInt(sampleRate * duration));
+            float[] data = new float[sampleCount];
+            uint seed = 0x9E3779B9u;
+            float phase = 0f;
+            for (int i = 0; i < sampleCount; i++)
+            {
+                float t = (float)i / sampleCount;
+                float frequency = Mathf.Lerp(170f, 55f, t);
+                phase += 2f * Mathf.PI * frequency / sampleRate;
+                seed = seed * 1664525u + 1013904223u;
+                float noise = ((seed >> 8) / 16777216f) * 2f - 1f;
+                float envelope = Mathf.Exp(-t * 6.5f);
+                float transient = Mathf.Exp(-t * 28f) * noise * 0.55f;
+                float thump = Mathf.Sin(phase) * 0.65f;
+                data[i] = Mathf.Clamp((thump + transient) * envelope * 0.75f, -1f, 1f);
+            }
+
+            AudioClip clip = AudioClip.Create("FX_CarImpact", sampleCount, 1, sampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
         }
 
         // ---------------- Per-frame visuals ----------------
@@ -284,9 +520,9 @@ namespace ARParty.Games.RCSprint
                 carVisual.Update(motor, CurrentSteer(), deltaTime);
             }
 
-            if (!arMode && chaseCamera != null)
+            if (View != CameraView.AR && chaseCamera != null && chaseCamera.enabled)
             {
-                UpdateChaseCamera(deltaTime);
+                UpdateChaseCamera(deltaTime, false);
             }
 
             if (motorAudio != null && motorAudio.clip != null)
@@ -321,7 +557,7 @@ namespace ARParty.Games.RCSprint
             return command.Throttle > 0f;
         }
 
-        private void UpdateChaseCamera(float deltaTime)
+        private void UpdateChaseCamera(float deltaTime, bool snap)
         {
             Rigidbody body = motor.Body;
             Vector3 flatForward = body.transform.forward;
@@ -329,12 +565,27 @@ namespace ARParty.Games.RCSprint
             if (flatForward.sqrMagnitude < 1e-4f) flatForward = Vector3.forward;
             flatForward.Normalize();
 
-            // Desired anchor: behind and above the car, in world space.
-            Vector3 desiredPosition = View == CameraView.Roof
+            // Desired anchor: behind and above the car, in world space. Cockpit is the closest
+            // onboard approximation because the imported car model has no cockpit interior.
+            Vector3 desiredPosition = View == CameraView.Cockpit
                 ? body.position - flatForward * 0.20f + Vector3.up * 0.52f
                 : body.position - flatForward * 0.55f + Vector3.up * 0.35f;
-            float lerp = deltaTime > 0f ? Mathf.Clamp01(deltaTime * 5f) : 1f;
-            cameraRoot.transform.position = Vector3.Lerp(cameraRoot.transform.position, desiredPosition, lerp);
+            if (View == CameraView.Cockpit)
+            {
+                cameraRoot.transform.SetPositionAndRotation(body.position + Vector3.up*.082f + flatForward*.025f,
+                    Quaternion.LookRotation(flatForward,Vector3.up)*Quaternion.Euler(6,0,0));
+                return;
+            }
+            if (snap || !cameraPositionInitialized)
+            {
+                cameraRoot.transform.position = desiredPosition;
+                cameraPositionInitialized = true;
+            }
+            else
+            {
+                float lerp = deltaTime > 0f ? Mathf.Clamp01(deltaTime * 5f) : 1f;
+                cameraRoot.transform.position = Vector3.Lerp(cameraRoot.transform.position, desiredPosition, lerp);
+            }
             cameraRoot.transform.rotation = Quaternion.LookRotation(body.position + flatForward * 0.4f - cameraRoot.transform.position + Vector3.up * 0.05f, Vector3.up);
         }
 
@@ -353,11 +604,13 @@ namespace ARParty.Games.RCSprint
             Action<UnityEngine.Object> destroy = immediate
                 ? (Action<UnityEngine.Object>)UnityEngine.Object.DestroyImmediate
                 : UnityEngine.Object.Destroy;
+            if (impactSensor != null) impactSensor.Impact -= HandleVehicleImpact;
             if (carVisual != null) { if (immediate) carVisual.DisposeImmediate(); else carVisual.Dispose(); }
             if (courseVisuals != null) { if (immediate) courseVisuals.DisposeImmediate(); else courseVisuals.Dispose(); }
             if (courseRuntime != null) courseRuntime.Dispose();
             if (motor != null) VehicleFactory.Destroy(motor, immediate);
             if (Root != null) destroy(Root);
+            if (impactClip != null) destroy(impactClip);
         }
 
         private static Color HexColor(string hex)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ARParty.RCCar.Sim;
 using UnityEngine;
 
 namespace ARParty.Games.RCSprint
@@ -66,11 +67,18 @@ namespace ARParty.Games.RCSprint
         public const float DefaultGroundDynamicFriction = 0f;
         public const float DefaultGroundStaticFriction = 0f;
         public const float DefaultBlockFriction = 0.05f;
+        public const float FreeDriveBoundaryInsetMetres = 0.2f;
+        public const float FreeDriveBoundaryHeightMetres = 0.3f;
+        public const float FreeDriveBoundaryThicknessMetres = 0.04f;
 
 
         /// <summary>
         /// Bounded zero-friction slab for AR free-driving: keeps the car supported on the
         /// confirmed floor height without race obstacles or automatic reset boundaries.
+        /// A conservative, invisible virtual driving boundary (four static colliders marked
+        /// with <see cref="VirtualBoundaryMarker"/>) follows the same placement frame so the
+        /// car cannot drive off the slab. It is gameplay-only, not a detected real wall, and
+        /// is inset from the slab edge by more than the chassis half-length.
         /// </summary>
         public static CourseRuntime BuildFreeDriveGround(Vector3 centerLocal, float widthMetres,
             float depthMetres, Transform parent = null, string rootName = "RCCar_FreeDriveGround")
@@ -101,7 +109,57 @@ namespace ARParty.Games.RCSprint
             groundCollider.contactOffset = 0.001f;
             groundCollider.sharedMaterial = groundMaterial;
 
+            BuildFreeDriveBoundary(root.transform, centerLocal, widthMetres, depthMetres, groundMaterial);
+
             return new CourseRuntime(root, groundCollider, new List<BoxCollider>(), groundMaterial, null, true, false);
+        }
+
+        /// <summary>
+        /// Four invisible static walls just inside the placement-frame slab edge. Colliders only
+        /// (no renderer) so the boundary is invisible during normal driving; names and the
+        /// <see cref="VirtualBoundaryMarker"/> component distinguish it from real obstacles.
+        /// </summary>
+        private static void BuildFreeDriveBoundary(Transform groundRoot, Vector3 centerLocal,
+            float widthMetres, float depthMetres, PhysicsMaterial material)
+        {
+            float inset = FreeDriveBoundaryInsetMetres;
+            float halfWidth = Mathf.Max(0.1f, widthMetres * 0.5f - inset);
+            float halfDepth = Mathf.Max(0.1f, depthMetres * 0.5f - inset);
+            float height = FreeDriveBoundaryHeightMetres;
+            float thickness = FreeDriveBoundaryThicknessMetres;
+            float y = centerLocal.y + height * 0.5f;
+
+            var boundaryRoot = new GameObject("VirtualBoundary");
+            boundaryRoot.transform.SetParent(groundRoot, false);
+            boundaryRoot.transform.localPosition = Vector3.zero;
+            boundaryRoot.transform.localRotation = Quaternion.identity;
+
+            CreateBoundaryWall(boundaryRoot.transform, "VirtualBoundary_West", material,
+                new Vector3(centerLocal.x - halfWidth, y, centerLocal.z),
+                new Vector3(thickness, height, halfDepth * 2f + thickness));
+            CreateBoundaryWall(boundaryRoot.transform, "VirtualBoundary_East", material,
+                new Vector3(centerLocal.x + halfWidth, y, centerLocal.z),
+                new Vector3(thickness, height, halfDepth * 2f + thickness));
+            CreateBoundaryWall(boundaryRoot.transform, "VirtualBoundary_South", material,
+                new Vector3(centerLocal.x, y, centerLocal.z - halfDepth),
+                new Vector3(halfWidth * 2f + thickness, height, thickness));
+            CreateBoundaryWall(boundaryRoot.transform, "VirtualBoundary_North", material,
+                new Vector3(centerLocal.x, y, centerLocal.z + halfDepth),
+                new Vector3(halfWidth * 2f + thickness, height, thickness));
+        }
+
+        private static void CreateBoundaryWall(Transform parent, string name, PhysicsMaterial material,
+            Vector3 localPosition, Vector3 size)
+        {
+            var wall = new GameObject(name);
+            wall.transform.SetParent(parent, false);
+            wall.transform.localPosition = localPosition;
+            wall.transform.localRotation = Quaternion.identity;
+            var collider = wall.AddComponent<BoxCollider>();
+            collider.size = size;
+            collider.contactOffset = 0.001f;
+            collider.sharedMaterial = material;
+            wall.AddComponent<VirtualBoundaryMarker>();
         }
 
         public static CourseRuntime Build(CourseDefinition definition,

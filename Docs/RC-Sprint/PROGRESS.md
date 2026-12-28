@@ -146,3 +146,11 @@ Status values: `TODO`, `DOING`, `BLOCKED`, `NEEDS-DEVICE`, `DONE`.
 - Added floor-coordinate/contact tests for AR anchors and verified the Lobby header (centered title, icon-only 44x44 share button, no overlap) plus landscape RC HUD screenshot.
 - Verification: EditMode 49/49, PlayMode 42/42, compile 0 errors. APK: `Builds/ARPartyGame_M8_Dev.apk`.
 - Phone checks remaining: floor contact on a real floor, anchor drift/tracking-loss recovery, touch comfort in landscape, motor loudness, depth-crash soak.
+
+## M9 — Editor checkpoint and Android build request
+
+- RC Sprint takes a snapshot of the chosen tracked floor outline, nearby vertical plane segments and low raised patches at placement. The car collides with the snapshot and a fallback perimeter. Depth remains disabled. Missed objects, moving obstacles and drift still need device evaluation.
+- Continuous steering, impact feedback, live AR plus virtual chase and dashboard cameras. The extra views use simplified room geometry. The AR Party title and lobby layout were checked in portrait, driving controls in landscape.
+- Two drivers on trusted local Wi-Fi. Host selects RC Sprint and taps Invite driver on Wi-Fi. Guest opens the displayed HTTP address including port in a browser, enters the six-digit PIN and joins. The host starts and places the car. Guest drives via WASD, arrows or touch in a top-down view. The normal room code is separate. No shared second AR camera.
+- Unity recompile succeeded with three warnings. EditMode 52/52 and PlayMode 48/48 passed. Logs/m9-compile.json, Logs/m9-edit.json and Logs/m9-result.json. Local TCP loopback verified PIN rejection, guest admission, seat exclusion, host start, second-car displacement and teardown. Cross-device Wi-Fi, actual browser controls and AR sensing remain unverified.
+- Android output requested at Builds/ARPartyGame_M9_Dev.apk. Check Unity build status before installation.

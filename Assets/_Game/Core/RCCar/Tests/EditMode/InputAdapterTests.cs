@@ -317,8 +317,8 @@ namespace ARParty.RCCar.Tests
             // A full 120-degree clockwise drag reaches full right lock.
             Vector2 fullRight = center + new Vector2(Mathf.Cos(30f * Mathf.Deg2Rad), Mathf.Sin(30f * Mathf.Deg2Rad)) * 60f;
             float fullAngle = RCCarControlsView.ComputeWheelAngle(0f, -90f, fullRight, center);
-            float steer = Mathf.Clamp(fullAngle / 120f, -1f, 1f);
-            Assert.That(steer, Is.EqualTo(1f).Within(0.001f), "Full clockwise drag reaches full right lock.");
+            float steer = RCCarControlsView.SteerFromWheelAngle(fullAngle);
+            Assert.That(steer, Is.EqualTo(120f / 720f).Within(0.001f), "A partial turn retains steering range.");
 
             float counter = RCCarControlsView.ComputeWheelAngle(0f, -90f, new Vector2(40f, 100f), center);
             Assert.That(counter, Is.LessThan(0f), "Counter-clockwise drag steers left.");
@@ -350,6 +350,132 @@ namespace ARParty.RCCar.Tests
             router.Resume();
             Assert.That(router.Sample(21).Throttle, Is.EqualTo(0f),
                 "Real suspend/resume transition still clears stale held pointers.");
+        }
+
+        [Test]
+        public void ContinuousCircularWheelDragAccumulatesAcrossFullTurnsWithoutJumps()
+        {
+            Vector2 center = new Vector2(100f, 100f);
+            const float radius = 60f;
+            float wheelAngle = 0f;
+            float previousPointerAngle = -90f; // 12 o'clock
+
+            // 28 x 15 degrees clockwise = 420 degrees, crossing 0/360 and +/-180 boundaries.
+            for (int step = 1; step <= 28; step++)
+            {
+                float pointerDegrees = -90f + step * 15f;
+                Vector2 pointer = center + new Vector2(
+                    Mathf.Cos(pointerDegrees * Mathf.Deg2Rad),
+                    Mathf.Sin(pointerDegrees * Mathf.Deg2Rad)) * radius;
+
+                float before = wheelAngle;
+                wheelAngle = RCCarControlsView.AccumulateWheelDrag(
+                    wheelAngle, previousPointerAngle, pointer, center, out float nextAngle);
+                previousPointerAngle = nextAngle;
+
+                Assert.That(wheelAngle - before, Is.EqualTo(15f).Within(0.05f),
+                    "Each circular drag step must add a continuous 15 degrees at step " + step);
+                float expectedSteer = Mathf.Clamp(wheelAngle / RCCarControlsView.MaxWheelDegrees, -1f, 1f);
+                Assert.That(RCCarControlsView.SteerFromWheelAngle(wheelAngle),
+                    Is.EqualTo(expectedSteer).Within(0.0001f),
+                    "Vehicle steer saturates at physical lock without changing wheel rotation at step " + step);
+                Assert.That(RCCarControlsView.SteerFromWheelAngle(wheelAngle), Is.GreaterThanOrEqualTo(-1f));
+                Assert.That(RCCarControlsView.SteerFromWheelAngle(wheelAngle), Is.LessThanOrEqualTo(1f));
+            }
+
+            Assert.That(wheelAngle, Is.EqualTo(420f).Within(0.25f),
+                "More than one full turn must accumulate instead of wrapping or clamping the wheel.");
+            Assert.That(RCCarControlsView.SteerFromWheelAngle(720f), Is.EqualTo(1f),
+                "Past full lock the car stays at full right steering.");
+
+            // Reverse direction counter-clockwise in 30-degree steps: wheel angle falls
+            // continuously and steering starts easing off once below full-lock travel.
+            for (int step = 1; step <= 11; step++)
+            {
+                float pointerDegrees = 330f - step * 30f;
+                Vector2 pointer = center + new Vector2(
+                    Mathf.Cos(pointerDegrees * Mathf.Deg2Rad),
+                    Mathf.Sin(pointerDegrees * Mathf.Deg2Rad)) * radius;
+                float before = wheelAngle;
+                wheelAngle = RCCarControlsView.AccumulateWheelDrag(
+                    wheelAngle, previousPointerAngle, pointer, center, out float nextAngle);
+                previousPointerAngle = nextAngle;
+                Assert.That(before - wheelAngle, Is.EqualTo(30f).Within(0.1f),
+                    "Reversing circular direction must subtract rotation smoothly at step " + step);
+            }
+
+            Assert.That(wheelAngle, Is.EqualTo(90f).Within(0.3f));
+            Assert.That(RCCarControlsView.SteerFromWheelAngle(wheelAngle),
+                Is.EqualTo(90f/720f).Within(0.005f), "Steer eases off after reversing below full lock.");
+        }
+
+        [Test]
+        public void WheelDeadZoneIgnoresHubMovementAndSteerHelpersAreSafe()
+        {
+            Vector2 center = new Vector2(100f, 100f);
+            float next;
+            float unchanged = RCCarControlsView.AccumulateWheelDrag(
+                55f, -90f, center + new Vector2(2f, 1f), center, out next);
+            Assert.That(unchanged, Is.EqualTo(55f), "Movement within the hub dead zone must not jump the angle.");
+            Assert.That(next, Is.EqualTo(-90f), "Hub movement must not update the previous pointer angle.");
+
+            Assert.That(RCCarControlsView.SteerFromWheelAngle(float.NaN), Is.EqualTo(0f));
+            Assert.That(RCCarControlsView.SteerFromWheelAngle(float.PositiveInfinity), Is.EqualTo(0f));
+            Assert.That(RCCarControlsView.SteerFromWheelAngle(-999f), Is.EqualTo(-1f));
+            Assert.That(RCCarControlsView.SteerFromWheelAngle(999f), Is.EqualTo(1f));
+
+            float springing = RCCarControlsView.StepReturnToCenter(240f, 0.1f);
+            Assert.That(springing, Is.EqualTo(96f).Within(0.01f),
+                "Release spring returns partway toward center each frame.");
+            Assert.That(RCCarControlsView.StepReturnToCenter(springing, 2f), Is.EqualTo(0f),
+                "Return-to-center settles exactly at zero without overshoot.");
+            Assert.That(RCCarControlsView.StepReturnToCenter(144f, 0f), Is.EqualTo(144f),
+                "Zero delta time must not move the wheel.");
+        }
+
+        [Test]
+        public void WheelReleaseCancelAndFocusLossNeutralizeSteeringButKeepGas()
+        {
+            var source = new FakeKeyboardSource();
+            TemplateContainer instance = Resources.Load<VisualTreeAsset>("RCCarControls").Instantiate();
+            using var view = new RCCarControlsView(instance, source);
+            view.SetVisible(true);
+
+            Assert.That(view.Router.TryBeginSteer(301), Is.True);
+            Assert.That(view.Router.TrySetSteer(301, 0.8f), Is.True);
+            Assert.That(view.Router.TryBeginPedal(302, DriveControl.Gas), Is.True);
+            DriveCommand active = view.Sample(1);
+            Assert.That(active.Steer, Is.EqualTo(0.8f).Within(0.0001f));
+            Assert.That(active.Throttle, Is.EqualTo(1f), "Gas and steering stay independent.");
+
+            // Lifting the steering finger returns steering to neutral while gas remains held.
+            Assert.That(view.Router.ReleasePointer(301), Is.True);
+            DriveCommand steerReleased = view.Sample(2);
+            Assert.That(steerReleased.Steer, Is.EqualTo(0f));
+            Assert.That(steerReleased.Throttle, Is.EqualTo(1f), "Releasing steering must not drop gas.");
+
+            // Cancellation (capture loss / pointer cancel) path behaves the same as release.
+            Assert.That(view.Router.TryBeginSteer(303), Is.True);
+            Assert.That(view.Router.TrySetSteer(303, -0.7f), Is.True);
+            Assert.That(view.Router.ReleasePointer(303), Is.True);
+            DriveCommand cancelled = view.Sample(3);
+            Assert.That(cancelled.Steer, Is.EqualTo(0f));
+            Assert.That(cancelled.Throttle, Is.EqualTo(1f));
+
+            // Focus loss and pause suspend every held pointer immediately.
+            Assert.That(view.Router.TryBeginSteer(304), Is.True);
+            Assert.That(view.Router.TrySetSteer(304, 0.5f), Is.True);
+            view.OnApplicationFocus(false);
+            AssertNeutral(view.Sample(4), "focus loss");
+            view.OnApplicationFocus(true);
+            Assert.That(view.Sample(5).Steer, Is.EqualTo(0f), "Stale steering must not resume after focus regain.");
+
+            Assert.That(view.Router.TryBeginSteer(305), Is.True);
+            Assert.That(view.Router.TrySetSteer(305, 0.5f), Is.True);
+            view.OnApplicationPause(true);
+            AssertNeutral(view.Sample(6), "pause");
+            view.OnApplicationPause(false);
+            Assert.That(view.Sample(7).Steer, Is.EqualTo(0f), "Stale steering must not resume after pause.");
         }
     }
 }

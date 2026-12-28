@@ -27,6 +27,7 @@ namespace ARParty.RCCar.Client
         private int gasPointerId = NoPointer;
         private int brakePointerId = NoPointer;
         private float touchSteer;
+        internal float ReturningSteer { get; set; }
         private bool suspended;
 
         public RCCarInputRouter(IKeyboardDriveSource keyboardSource)
@@ -115,6 +116,7 @@ namespace ARParty.RCCar.Client
         public void ReleaseAllPointers()
         {
             pointerControls.Clear();
+            ReturningSteer = 0f;
             steerPointerId = NoPointer;
             gasPointerId = NoPointer;
             brakePointerId = NoPointer;
@@ -144,7 +146,7 @@ namespace ARParty.RCCar.Client
 
             keyboard.Read(out float keyboardSteer, out float keyboardThrottle, out float keyboardBrake);
 
-            float steer = steerPointerId != NoPointer ? touchSteer : keyboardSteer;
+            float steer = steerPointerId != NoPointer ? touchSteer : keyboardSteer != 0f ? keyboardSteer : ReturningSteer;
             float throttle = gasPointerId != NoPointer ? 1f : keyboardThrottle;
             float brake = brakePointerId != NoPointer ? 1f : keyboardBrake;
             return new DriveCommand(tick, steer, throttle, brake);

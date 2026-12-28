@@ -179,3 +179,7 @@ No new failures recorded by this workflow setup.
 - **Landscape HUD re-verified:** captured `Temp/UIReview/sandbox_hud_landscape4.png` (1920x1080) after the header changes; wheel 300 logical px, pedals 106x154, speed pill and corner buttons remain readable and inside safe area.
 - **Verification:** `unity recompile` 0 errors; EditMode 49/49; PlayMode 42/42. New dev APK: `Builds/ARPartyGame_M8_Dev.apk` (M7 and all earlier APKs preserved).
 - **Remaining phone-only checks:** install M8, hold gas and confirm the car drives away, rests on a real floor without float, survives anchor drift/tracking loss, motors remain audible, and repeated enter/exit works on device. Depth-crash fix needs device soak confirmation.
+
+## RC Sprint — missing local controller type during Editor compilation
+
+The host failed with CS0246 even though the controller source existed. The Editor compiler response file omitted the new source. Renaming the script to GuestDriveServer.cs with its original meta and refreshing caused Unity to include it in the RC Sprint assembly. No edits to generated compiler files. Verified via Logs/m9-compile.json and 48 passing PlayMode tests including the loopback client.

@@ -103,6 +103,7 @@
                             <ui:Label name="GameChoiceLabel1" text="RC Sprint" class="game-choice-label" picking-mode="Ignore" />
                         </ui:Button>
                     </ui:VisualElement>
+                    <ui:Button name="InviteDriver" text="Invite driver on Wi-Fi" class="invite-driver hidden" />
                     <ui:Label name="GamePermissionHint" text="Only the host can change or start the game" class="game-hint hidden" />
                 </ui:VisualElement>
             </ui:VisualElement>
@@ -188,7 +189,7 @@
 
         <!-- ============================= RC SPRINT SCREEN ============================= -->
         <ui:VisualElement name="SandboxScreen" class="screen sandbox-screen hidden" picking-mode="Ignore">
-            <!-- Top bar: back on the left, one compact pause/menu button on the right, speed pill
+            <!-- Top bar: back on the left, camera + pause buttons on the right, speed pill
                  on its own centred layer so it can never collide with corner buttons. -->
             <ui:VisualElement class="rcs-top-bar" picking-mode="Ignore">
                 <ui:VisualElement class="rcs-top-corners" picking-mode="Ignore">
@@ -196,6 +197,9 @@
                         <ui:VisualElement class="rcs-glyph glyph-back" picking-mode="Ignore" />
                     </ui:Button>
                     <ui:VisualElement name="SandboxTopRight" class="rcs-top-right" picking-mode="Ignore">
+                        <ui:Button name="SandboxTopCameraButton" class="rcs-round-btn rcs-camera-btn" aria-label="Camera view">
+                            <ui:VisualElement class="rcs-glyph glyph-camera" picking-mode="Ignore" />
+                        </ui:Button>
                         <ui:Button name="SandboxMenuButton" class="rcs-round-btn" aria-label="Pause menu">
                             <ui:VisualElement class="rcs-glyph glyph-menu" picking-mode="Ignore" />
                         </ui:Button>
@@ -217,6 +221,10 @@
                 <ui:Label name="SandboxTrackingLabel" text="Tracking lost — hold steady" class="rcs-tracking-text" picking-mode="Ignore" />
             </ui:VisualElement>
 
+            <ui:VisualElement name="SandboxVirtualCameraBanner" class="rcs-virtual-badge hidden" picking-mode="Ignore">
+                <ui:Label name="SandboxVirtualCameraLabel" text="VIRTUAL · CHASE" class="rcs-virtual-text" picking-mode="Ignore" />
+            </ui:VisualElement>
+
             <ui:VisualElement name="RCCarControlsHost" class="rc-controls-host" picking-mode="Ignore" />
 
             <ui:VisualElement name="SandboxPlaceOverlay" class="rcs-place-overlay hidden">
@@ -233,7 +241,7 @@
                     <ui:Button name="SandboxRepositionButton" text="REPOSITION COURSE" class="rcs-menu-row" />
                     <ui:Button name="SandboxResetButton" text="RESTART CAR" class="rcs-menu-row" />
                     <ui:Button name="SandboxCameraButton" class="rcs-menu-row">
-                        <ui:Label name="SandboxCameraLabel" text="CAMERA VIEW · CHASE" class="rcs-menu-row-label" picking-mode="Ignore" />
+                        <ui:Label name="SandboxCameraLabel" text="CAMERA VIEW · AR" class="rcs-menu-row-label" picking-mode="Ignore" />
                     </ui:Button>
                     <ui:Button name="SandboxMenuResumeButton" text="RESUME" class="btn-cta-orange rcs-menu-resume" />
                 </ui:VisualElement>

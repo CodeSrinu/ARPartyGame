@@ -1,0 +1,27 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><title>RC Sprint · Player 2</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1120;color:#f8fafc;font:600 16px system-ui;text-align:center;user-select:none}
+main{display:grid;height:100dvh;grid-template-rows:auto 1fr auto;gap:8px;padding:12px}header,footer,form{display:flex;justify-content:space-between;align-items:center;gap:10px}strong{color:#38bdf8}input,button{background:#1a2336;color:inherit;border:1px solid #344563;border-radius:18px;font:inherit;padding:12px 18px}input{width:9em}form{justify-content:center}button{touch-action:none;cursor:pointer}button:active,.down{background:#2563eb}#gas,form button{background:#f97316}#gas.down{background:#22c55e}footer button{font-size:22px;min-width:17vw;height:min(20vh,110px)}canvas{height:100%;width:100%;position:absolute;inset:0}section{position:relative;min-height:0}small{color:#94a3b8}#status{font-size:14px}[hidden]{display:none}
+</style><main><header><b>RC SPRINT · <strong>YOU</strong></b><span id=status>Join on the same Wi-Fi</span></header>
+<section><canvas width=900 height=700></canvas><form style="position:relative;top:35%"><input placeholder="Host PIN" aria-label="Host PIN" inputmode=numeric required maxlength=6 pattern="[0-9]{6}"><button>Join</button></form></section>
+<footer><button data-k=a>←</button><button data-k=d>→</button><small>WASD<br>or arrows</small><button data-k=s>Brake / R</button><button id=gas data-k=w>Gas</button></footer></main>
+<script>
+const $=s=>document.querySelector(s),ctx=$('canvas').getContext('2d'),keys=new Set(),id=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+let pin='', map={ArrowUp:'w',ArrowDown:'s',ArrowLeft:'a',ArrowRight:'d'};
+function press(k,on){if(!'wasd'.includes(k)||k.length!=1)return;on?keys.add(k):keys.delete(k);$('[data-k='+k+']').classList.toggle('down',on)}
+onkeydown=e=>press(map[e.key]||e.key.toLowerCase(),true);onkeyup=e=>press(map[e.key]||e.key.toLowerCase(),false);
+onblur=()=>[...keys].forEach(k=>press(k,false));document.onvisibilitychange=onblur;
+for(let b of document.querySelectorAll('[data-k]')){b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);press(b.dataset.k,true)};b.onlostpointercapture=b.onpointercancel=b.onpointerup=()=>press(b.dataset.k,false)}
+function draw(s){let c=ctx,w=c.canvas.width=c.canvas.clientWidth*2,h=c.canvas.height=c.canvas.clientHeight*2,z=Math.min(w,h)/6.3;
+c.translate(w/2,h/2);c.scale(z,-z);c.translate(0,-.5);c.lineWidth=.026;
+for(let [x,y,u,v,t] of s.lines){c.strokeStyle=t?'#557398':'#fbbf24';c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.stroke()}
+for(let [i,[x,y,a]] of s.cars.entries()){c.save();c.translate(x,y);c.rotate(-a*Math.PI/180);c.fillStyle=i?'#38bdf8':'#f97316';c.fillRect(-.09,-.15,.18,.3);c.fillStyle='white';c.fillRect(-.08,.07,.16,.04);c.restore()}}
+$('form').onsubmit=e=>{e.preventDefault();pin=$('input').value;poll()};
+async function poll(){if(!pin)return;let start=performance.now();try{
+let x=keys.has('d')-keys.has('a'),y=keys.has('w')-keys.has('s');
+let r=await fetch('/drive/'+pin+'/'+id+'/'+x+'/'+y,{method:'POST',signal:AbortSignal.timeout(1200)});
+if(r.status===403){pin='';$('form').hidden=false;$('#status').textContent='Check PIN or seat availability';return}
+let s=await r.json();$('form').hidden=true;$('#status').textContent=s.paused?'Host paused':s.cars?.length===2?'Connected · '+Math.round(performance.now()-start)+' ms':'Waiting for clear spawn';if(s.cars)draw(s)
+}catch{onblur();$('#status').textContent='Reconnecting…';await new Promise(r=>setTimeout(r,600))}
+setTimeout(poll,Math.max(5,50-(performance.now()-start)))}
+</script></html>

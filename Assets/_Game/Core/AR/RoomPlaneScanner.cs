@@ -282,6 +282,40 @@ namespace ARParty.Core.AR
             }
         }
 
+        /// <summary>
+        /// ARPlaneMeshVisualizer.Update re-enables MeshRenderer/LineRenderer while its component
+        /// stays enabled for mesh/collider updates. Force renderers and point-cloud visuals off
+        /// after all Update calls so placement and driving never draw scan grids over the room.
+        /// </summary>
+        private void LateUpdate()
+        {
+            if (!isPlacementTracking && !isLocked) return;
+
+            if (planeManager != null)
+            {
+                foreach (ARPlane plane in planeManager.trackables)
+                {
+                    if (plane == null) continue;
+                    var mr = plane.GetComponent<MeshRenderer>();
+                    if (mr != null && mr.enabled) mr.enabled = false;
+                    var lr = plane.GetComponent<LineRenderer>();
+                    if (lr != null && lr.enabled) lr.enabled = false;
+                }
+            }
+
+            if (pointCloudManager != null)
+            {
+                foreach (ARPointCloud pc in pointCloudManager.trackables)
+                {
+                    if (pc == null) continue;
+                    var vis = pc.GetComponent<ARPointCloudParticleVisualizer>();
+                    if (vis != null && vis.enabled) vis.enabled = false;
+                    var psr = pc.GetComponent<ParticleSystemRenderer>();
+                    if (psr != null && psr.enabled) psr.enabled = false;
+                }
+            }
+        }
+
         private void RefreshCapabilities()
         {
             planeSubsystemAvailable = planeManager != null && planeManager.subsystem != null;
@@ -346,6 +380,14 @@ namespace ARParty.Core.AR
         /// Keeps AR plane tracking alive while hiding the scan grid. Used during RC Sprint
         /// placement so colliders/anchor attachment stay current over the real floor.
         /// </summary>
+        public IEnumerable<ARPlane> CurrentPlanes()
+        {
+            foreach (var state in trackedPlanes.Values)
+                if (state.Plane != null && state.Plane.subsumedBy == null &&
+                    state.Plane.trackingState == TrackingState.Tracking)
+                    yield return state.Plane;
+        }
+
         public void BeginPlacementTracking()
         {
             isScanning = false;
@@ -356,12 +398,16 @@ namespace ARParty.Core.AR
             if (planeManager != null)
             {
                 planeManager.enabled = true;
-                planeManager.requestedDetectionMode = PlaneDetectionMode.Horizontal;
+                planeManager.requestedDetectionMode = PlaneDetectionMode.Horizontal | PlaneDetectionMode.Vertical;
+                foreach (var existing in planeManager.trackables)
+                    if (existing != null && !trackedPlanes.ContainsKey(existing.trackableId))
+                        RegisterOrRefreshPlane(existing);
                 SetPlaneVisualsVisible(false, keepVisualizer: true);
             }
             if (pointCloudManager != null)
             {
                 SetPointCloudVisualsVisible(false);
+                pointCloudManager.enabled = false;
             }
             RefreshCapabilities();
         }

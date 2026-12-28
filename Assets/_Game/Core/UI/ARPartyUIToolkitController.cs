@@ -54,10 +54,12 @@ namespace ARParty.Core.UI
         private VisualElement gameListPopup;
         private readonly List<Button> gameChoiceButtons = new List<Button>();
         private Label gamePermissionHint;
-        private Button startGameButton;
+        private Button startGameButton, inviteDriver;
+        private bool guestShown;
         private Button sandboxExitButton;
         private Button sandboxResetButton;
         private Button sandboxCameraButton;
+        private Button sandboxTopCameraButton;
         private Button sandboxMenuButton;
         private Button sandboxRepositionButton;
         private Button sandboxMenuResumeButton;
@@ -70,6 +72,8 @@ namespace ARParty.Core.UI
         private Label sandboxCameraLabel;
         private VisualElement sandboxTrackingBanner;
         private Label sandboxTrackingLabel;
+        private VisualElement sandboxVirtualCameraBanner;
+        private Label sandboxVirtualCameraLabel;
         private Label sandboxSpeedLabel;
         private Label sandboxFinishedLabel;
         private bool sandboxMenuOpen;
@@ -259,10 +263,13 @@ namespace ARParty.Core.UI
                 gameChoiceButtons.Add(choice);
             }
             gamePermissionHint = root.Q<Label>("GamePermissionHint");
+            inviteDriver = root.Q<Button>("InviteDriver");
+            inviteDriver?.RegisterCallback<ClickEvent>(_ => { gameManager.ToggleGuest(); RefreshLobby(); });
             startGameButton = root.Q<Button>("StartGameButton");
             sandboxExitButton = root.Q<Button>("SandboxExitButton");
             sandboxResetButton = root.Q<Button>("SandboxResetButton");
             sandboxCameraButton = root.Q<Button>("SandboxCameraButton");
+            sandboxTopCameraButton = root.Q<Button>("SandboxTopCameraButton");
             sandboxMenuButton = root.Q<Button>("SandboxMenuButton");
             sandboxRepositionButton = root.Q<Button>("SandboxRepositionButton");
             sandboxMenuResumeButton = root.Q<Button>("SandboxMenuResumeButton");
@@ -275,6 +282,8 @@ namespace ARParty.Core.UI
             sandboxCameraLabel = root.Q<Label>("SandboxCameraLabel");
             sandboxTrackingBanner = root.Q<VisualElement>("SandboxTrackingBanner");
             sandboxTrackingLabel = root.Q<Label>("SandboxTrackingLabel");
+            sandboxVirtualCameraBanner = root.Q<VisualElement>("SandboxVirtualCameraBanner");
+            sandboxVirtualCameraLabel = root.Q<Label>("SandboxVirtualCameraLabel");
             sandboxSpeedLabel = root.Q<Label>("SandboxSpeedLabel");
             sandboxFinishedLabel = root.Q<Label>("SandboxFinishedLabel");
 
@@ -351,6 +360,13 @@ namespace ARParty.Core.UI
             });
 
             sandboxCameraButton?.RegisterCallback<ClickEvent>(_ =>
+            {
+                PlayClick();
+                ResolveSandboxHost()?.CycleCamera();
+                UpdateSandboxCameraLabel();
+            });
+
+            sandboxTopCameraButton?.RegisterCallback<ClickEvent>(_ =>
             {
                 PlayClick();
                 ResolveSandboxHost()?.CycleCamera();
@@ -535,10 +551,28 @@ namespace ARParty.Core.UI
 
         private void UpdateSandboxCameraLabel()
         {
-            if (sandboxCameraLabel == null) return;
             ARParty.Games.RCSprint.RCSprintSandboxHost host = ResolveSandboxHost();
-            string view = host != null ? host.CameraViewLabel : "CHASE";
-            sandboxCameraLabel.text = "CAMERA VIEW · " + view;
+            string view = host != null ? host.CameraViewLabel : "AR";
+            if (sandboxCameraLabel != null)
+            {
+                sandboxCameraLabel.text = "CAMERA VIEW · " + view;
+            }
+            if (sandboxTopCameraButton != null)
+            {
+                sandboxTopCameraButton.tooltip = "Camera · " + view;
+            }
+
+            bool showVirtualBadge = host != null && host.IsARMode && !host.IsPlacing &&
+                                    !host.IsTrackingLost && host.Sandbox != null &&
+                                    host.Sandbox.IsVirtualViewActive;
+            if (sandboxVirtualCameraBanner != null)
+            {
+                Show(sandboxVirtualCameraBanner, showVirtualBadge);
+            }
+            if (sandboxVirtualCameraLabel != null)
+            {
+                sandboxVirtualCameraLabel.text = view;
+            }
         }
 
         private void UpdateSandboxPlacementHint(ARParty.Games.RCSprint.RCSprintSandboxHost host)
@@ -799,6 +833,7 @@ namespace ARParty.Core.UI
         {
             if (gameManager == null) return;
 
+            if (gameManager.CurrentState == MatchState.Lobby && guestShown != gameManager.GuestPresent) RefreshLobby();
             // Restore the room code after the brief "Copied" feedback.
             if (copiedFeedbackUntil > 0f && Time.unscaledTime >= copiedFeedbackUntil)
             {
@@ -820,7 +855,6 @@ namespace ARParty.Core.UI
             if (gameManager.CurrentState == MatchState.Sandbox)
             {
                 ApplySandboxSafeArea(false);
-                rcControlsView?.Poll();
 
                 ResolveSandboxHost();
 
@@ -833,6 +867,7 @@ namespace ARParty.Core.UI
                     if (placing && sandboxMenuOpen) SetSandboxMenuOpen(false);
                     bool menuOpen = sandboxMenuOpen && !placing && !trackingLost;
                     bool controlsVisible = !placing && !trackingLost && !menuOpen;
+                    sandboxHost.MenuPaused = menuOpen;
 
                     Show(sandboxPlaceOverlay, placing);
                     Show(sandboxTrackingBanner, arMode && trackingLost && !placing);
@@ -841,6 +876,7 @@ namespace ARParty.Core.UI
                     Show(sandboxMenuOverlay, menuOpen);
                     Show(sandboxRepositionButton, arMode);
                     Show(sandboxCameraButton, sandboxHost.SupportsCameraSwitch);
+                    Show(sandboxTopCameraButton, sandboxHost.SupportsCameraSwitch);
                     Show(rcControlsHost, controlsVisible);
 
                     if (sandboxTrackingLabel != null) sandboxTrackingLabel.text = sandboxHost.TrackingMessage;
@@ -952,9 +988,11 @@ namespace ARParty.Core.UI
                 ApplySandboxSafeArea(true);
                 sandboxHost = null;
                 ResolveSandboxHost();
+                UpdateSandboxCameraLabel();
                 Show(sandboxFinishedLabel, false);
                 Show(sandboxPlaceOverlay, false);
                 Show(sandboxTrackingBanner, false);
+                Show(sandboxVirtualCameraBanner, false);
             }
             else
             {
@@ -1147,7 +1185,13 @@ namespace ARParty.Core.UI
             PartySessionState session = gameManager.Session;
 
             if (roomCodeLabel != null) roomCodeLabel.text = session.IsInRoom ? session.RoomCode : "-----";
-            if (playersHeaderLabel != null) playersHeaderLabel.text = $"Players · {session.Players.Count}";
+            guestShown = gameManager.GuestPresent;
+            if (inviteDriver != null)
+            {
+                Show(inviteDriver,session.IsHost && session.SelectedGameId == GameCatalog.RCSprintId);
+                inviteDriver.text = guestShown ? "Driver connected · Disconnect" : gameManager.GuestStatus;
+            }
+            if (playersHeaderLabel != null) playersHeaderLabel.text = $"Players · {session.Players.Count + (guestShown ? 1 : 0)}";
 
             if (playersRowsContainer != null)
             {
@@ -1157,6 +1201,7 @@ namespace ARParty.Core.UI
                     PlayerEntry p = session.Players[i];
                     playersRowsContainer.Add(CreatePlayerRow(p.DisplayName, p.IsHost, p.IsAligned));
                 }
+                if (guestShown) playersRowsContainer.Add(CreatePlayerRow("Wi-Fi driver",false,true));
             }
 
             bool canControlLobby = session.IsHost;

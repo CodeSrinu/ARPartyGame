@@ -817,8 +817,10 @@ namespace ARParty.RCCar.Tests
                     "Course root must be parented to the AR anchor.");
                 Assert.That(sandbox.Root.transform.localPosition, Is.EqualTo(Vector3.zero));
                 Assert.That(sandbox.ChaseCamera, Is.Null,
-                    "AR free-drive must render through the tracked AR camera, not a chase camera.");
-                Assert.That(sandbox.SupportsCameraSwitch, Is.False, "AR free-drive has no virtual camera switch.");
+                    "AR free-drive must start on the tracked AR camera without creating a virtual camera.");
+                Assert.That(sandbox.SupportsCameraSwitch, Is.True,
+                    "Camera button can switch from the tracked AR view to clearly labelled virtual views.");
+                Assert.That(sandbox.View, Is.EqualTo(RCSprintSandbox.CameraView.AR));
                 var groundObject = sandbox.Root.transform.Find("RCCar_FreeDriveGround/Ground");
                 Assert.That(groundObject, Is.Not.Null,
                     "AR free-drive keeps a bounded invisible ground slab.");
@@ -921,6 +923,381 @@ namespace ARParty.RCCar.Tests
             Assert.That(GameObject.Find("RCSprint_SandboxWorld"), Is.Null);
         }
 
+        [Test]
+        public void ARFreeDriveCameraSwitchingUsesLabelledVirtualViewsWithoutDisturbingDriving()
+        {
+            var anchorGo = new GameObject("CameraSwitchAnchor");
+            anchorGo.transform.SetPositionAndRotation(new Vector3(1.5f, 0.4f, 2.5f), Quaternion.Euler(0f, 45f, 0f));
+            int baselineCameras = UnityEngine.Object.FindObjectsByType<Camera>().Length;
+            var keyboard = new FakeKeyboardSource();
+            RCSprintSandbox sandbox = null;
+            try
+            {
+                sandbox = CreateARSandboxForTest(anchorGo.transform, new RCCarInputRouter(keyboard));
+                Assert.That(sandbox.View, Is.EqualTo(RCSprintSandbox.CameraView.AR));
+                Assert.That(sandbox.ChaseCamera, Is.Null, "Tracked AR view starts without a virtual camera.");
+                Assert.That(UnityEngine.Object.FindObjectsByType<Camera>().Length, Is.EqualTo(baselineCameras));
+
+                // Camera labels distinguish virtual approximations from the real AR feed.
+                Assert.That(RCSprintSandboxHost.CameraLabelFor(RCSprintSandbox.CameraView.AR, true), Is.EqualTo("AR"));
+                Assert.That(RCSprintSandboxHost.CameraLabelFor(RCSprintSandbox.CameraView.Chase, true),
+                    Is.EqualTo("VIRTUAL · CHASE"));
+                Assert.That(RCSprintSandboxHost.CameraLabelFor(RCSprintSandbox.CameraView.Cockpit, true),
+                    Is.EqualTo("VIRTUAL · COCKPIT"));
+                Assert.That(RCSprintSandboxHost.CameraLabelFor(RCSprintSandbox.CameraView.Chase, false),
+                    Is.EqualTo("CHASE"));
+                Assert.That(RCSprintSandboxHost.CameraLabelFor(RCSprintSandbox.CameraView.Cockpit, false),
+                    Is.EqualTo("COCKPIT"));
+
+                Vector3 anchorPosition = anchorGo.transform.position;
+                Quaternion anchorRotation = anchorGo.transform.rotation;
+
+                keyboard.Press(Key.W);
+                for (uint tick = 1; tick <= 30; tick++) StepSandbox(sandbox, tick);
+                sandbox.UpdatePresentation(SimWorld.TickSeconds * 3f);
+                Assert.That(sandbox.SpeedMetresPerSecond, Is.GreaterThan(0.05f), "Car moves before switching view.");
+
+                Rigidbody body = sandbox.Motor.Body;
+                Vector3 positionBefore = body.position;
+                Quaternion rotationBefore = body.rotation;
+                Vector3 velocityBefore = body.linearVelocity;
+
+                // AR -> virtual chase.
+                Assert.That(sandbox.CycleCamera(), Is.EqualTo(RCSprintSandbox.CameraView.Chase));
+                Assert.That(sandbox.ChaseCamera, Is.Not.Null, "Virtual chase camera is created lazily on switch.");
+                Assert.That(sandbox.ChaseCamera.enabled, Is.True);
+                Assert.That(sandbox.IsVirtualViewActive, Is.True);
+                Assert.That(UnityEngine.Object.FindObjectsByType<Camera>().Length,
+                    Is.EqualTo(baselineCameras + 1), "Only one virtual camera is created.");
+                Assert.That(body.position, Is.EqualTo(positionBefore), "Switch must not move the car.");
+                Assert.That(Quaternion.Angle(body.rotation, rotationBefore), Is.LessThan(0.001f));
+                Assert.That(body.linearVelocity, Is.EqualTo(velocityBefore), "Switch must not change physics velocity.");
+                Assert.That(sandbox.Input.Sample(31).Throttle, Is.EqualTo(1f), "Held gas survives camera switch.");
+                Assert.That(anchorGo.transform.position, Is.EqualTo(anchorPosition), "AR anchor must stay put.");
+                Assert.That(Quaternion.Angle(anchorGo.transform.rotation, anchorRotation), Is.LessThan(0.001f));
+
+                float chaseDistance = Vector3.Distance(sandbox.ChaseCamera.transform.position, body.position);
+                Assert.That(chaseDistance, Is.GreaterThan(0.35f), "Chase camera sits behind and above the car.");
+                Assert.That(sandbox.ChaseCamera.depth, Is.GreaterThan(0f), "Virtual camera renders over the AR camera.");
+                Assert.That(sandbox.ChaseCamera.backgroundColor.r, Is.LessThan(0.1f),
+                    "Virtual view uses the clearly virtual navy background.");
+
+                for (uint tick = 31; tick <= 60; tick++) StepSandbox(sandbox, tick);
+                sandbox.UpdatePresentation(SimWorld.TickSeconds * 3f);
+                Vector3 positionMid = body.position;
+                Assert.That(Vector3.Distance(positionMid, positionBefore), Is.GreaterThan(0.05f),
+                    "Car keeps driving while virtual chase view is active.");
+
+                // Chase -> virtual roof approximation (same camera object, no extra allocation).
+                Camera chaseCamera = sandbox.ChaseCamera;
+                Assert.That(sandbox.CycleCamera(), Is.EqualTo(RCSprintSandbox.CameraView.Cockpit));
+                Assert.That(sandbox.ChaseCamera, Is.SameAs(chaseCamera));
+                Assert.That(UnityEngine.Object.FindObjectsByType<Camera>().Length, Is.EqualTo(baselineCameras + 1));
+                sandbox.UpdatePresentation(SimWorld.TickSeconds * 3f);
+                float roofDistance = Vector3.Distance(sandbox.ChaseCamera.transform.position, body.position);
+                Assert.That(roofDistance, Is.LessThan(chaseDistance + 0.05f),
+                    "Cockpit view is the closer virtual onboard approximation.");
+
+                for (uint tick = 61; tick <= 75; tick++) StepSandbox(sandbox, tick);
+                Vector3 positionBeforeReturn = body.position;
+
+                // Cockpit -> tracked AR view.
+                Assert.That(sandbox.CycleCamera(), Is.EqualTo(RCSprintSandbox.CameraView.AR));
+                Assert.That(sandbox.IsVirtualViewActive, Is.False);
+                Assert.That(sandbox.ChaseCamera.enabled, Is.False, "Tracked AR camera is used again.");
+                Assert.That(sandbox.Input.Sample(76).Throttle, Is.EqualTo(1f));
+                for (uint tick = 76; tick <= 100; tick++) StepSandbox(sandbox, tick);
+                Assert.That(Vector3.Distance(body.position, positionBeforeReturn), Is.GreaterThan(0.02f),
+                    "Car keeps driving after returning to the tracked AR view.");
+                Assert.That(anchorGo.transform.position, Is.EqualTo(anchorPosition));
+                Assert.That(Quaternion.Angle(anchorGo.transform.rotation, anchorRotation), Is.LessThan(0.001f));
+            }
+            finally
+            {
+                if (sandbox != null) sandbox.DisposeImmediate();
+                UnityEngine.Object.DestroyImmediate(anchorGo);
+            }
+
+            Assert.That(UnityEngine.Object.FindObjectsByType<Camera>().Length,
+                Is.EqualTo(baselineCameras), "Virtual camera must be cleaned up with the sandbox.");
+        }
+
+        [Test]
+        public void ARFreeDriveCollisionFeedbackUsesContactsRateLimitsAndAllowsReversing()
+        {
+            var anchorGo = new GameObject("CollisionTestAnchor");
+            anchorGo.transform.SetPositionAndRotation(new Vector3(0f, 0.4f, 0f), Quaternion.identity);
+            var keyboard = new FakeKeyboardSource();
+            var router = new RCCarInputRouter(keyboard);
+            RCSprintSandbox sandbox = null;
+            GameObject obstacle = null;
+            try
+            {
+                sandbox = CreateARSandboxForTest(anchorGo.transform, router);
+
+                // Temporary invisible test obstacle: a real static collider, not a real-world detection.
+                obstacle = new GameObject("TempTestObstacle");
+                obstacle.transform.SetParent(anchorGo.transform, false);
+                obstacle.transform.localPosition = new Vector3(0f, 0.25f, 0.8f);
+                var obstacleBox = obstacle.AddComponent<BoxCollider>();
+                obstacleBox.size = new Vector3(0.6f, 0.5f, 0.08f);
+                Physics.SyncTransforms();
+
+                int impactEvents = 0;
+                float lastEventSpeed = 0f;
+                sandbox.OnImpact += speed =>
+                {
+                    impactEvents++;
+                    lastEventSpeed = speed;
+                };
+
+                int lastCount = 0;
+                int lastImpactTick = -1000;
+                bool rateLimitViolated = false;
+                keyboard.Press(Key.W);
+                for (uint tick = 1; tick <= 180; tick++)
+                {
+                    StepSandbox(sandbox, tick);
+                    if (sandbox.ObstacleImpactCount != lastCount)
+                    {
+                        if (lastImpactTick >= 0 && (int)tick - lastImpactTick < 15) rateLimitViolated = true;
+                        lastImpactTick = (int)tick;
+                        lastCount = sandbox.ObstacleImpactCount;
+                    }
+                }
+
+                Assert.That(sandbox.ObstacleImpactCount, Is.GreaterThanOrEqualTo(1),
+                    "Driving into a real collider must raise contact-based collision feedback.");
+                Assert.That(impactEvents, Is.EqualTo(sandbox.ObstacleImpactCount));
+                Assert.That(sandbox.LastImpactSpeed, Is.GreaterThanOrEqualTo(VehicleImpactSensor.DefaultMinimumImpactSpeed));
+                Assert.That(lastEventSpeed, Is.EqualTo(sandbox.LastImpactSpeed).Within(0.0001f));
+                Assert.That(sandbox.LastImpactWasBoundary, Is.False, "Temporary obstacle is not the virtual boundary.");
+                Assert.That(sandbox.LastImpactSummary, Does.StartWith("obstacle:"));
+                Assert.That(sandbox.LastImpactSummary, Does.Contain("TempTestObstacle"));
+                Assert.That(sandbox.LastImpactSummary, Does.Contain("speed="));
+                Assert.That(sandbox.BoundaryImpactCount, Is.EqualTo(0));
+                Assert.That(rateLimitViolated, Is.False, "Repeated contact impacts must be rate-limited (~0.3 s).");
+                Assert.That(impactEvents, Is.LessThanOrEqualTo(1 + 180 / 15),
+                    "Sustained pushing must not spam impact feedback every tick.");
+
+                Assert.That(sandbox.HasImpactAudioClip, Is.True);
+                Assert.That(sandbox.ImpactAudioSource, Is.Not.Null);
+                Assert.That(sandbox.ImpactAudioSource.clip, Is.Not.Null);
+                Assert.That(sandbox.ImpactAudioSource.clip.length, Is.InRange(0.08f, 0.3f),
+                    "Impact sound is a short thump, not a loop.");
+                Assert.That(sandbox.ImpactAudioPlayCount, Is.EqualTo(sandbox.ObstacleImpactCount),
+                    "Each rate-limited collision plays the impact sound once.");
+
+                Rigidbody body = sandbox.Motor.Body;
+                Vector3 blockedLocal = sandbox.Root.transform.InverseTransformPoint(body.position);
+                Assert.That(blockedLocal.z, Is.LessThan(0.76f), "Car must be stopped by the obstacle face, not tunnel through.");
+                Assert.That(blockedLocal.z, Is.GreaterThan(0.3f), "Car actually reached the obstacle.");
+
+                // Releasing gas and holding brake at rest must reverse away from the obstacle.
+                keyboard.ReleaseAll();
+                keyboard.Press(Key.S);
+                for (uint tick = 181; tick <= 182; tick++) StepSandbox(sandbox, tick);
+                Assert.That(sandbox.LastCommand.Brake, Is.GreaterThan(0f), "Brake pedal command stays intact.");
+                bool reversedAway = false;
+                for (uint tick = 183; tick <= 340; tick++)
+                {
+                    StepSandbox(sandbox, tick);
+                    Vector3 local = sandbox.Root.transform.InverseTransformPoint(body.position);
+                    if (local.z < blockedLocal.z - 0.15f)
+                    {
+                        reversedAway = true;
+                        break;
+                    }
+                }
+
+                Assert.That(reversedAway, Is.True,
+                    "Holding brake at rest must engage reverse so the car can back away from an obstacle.");
+            }
+            finally
+            {
+                keyboard.ReleaseAll();
+                if (sandbox != null) sandbox.DisposeImmediate();
+                if (obstacle != null) UnityEngine.Object.DestroyImmediate(obstacle);
+                UnityEngine.Object.DestroyImmediate(anchorGo);
+            }
+        }
+
+        [Test]
+        public void ScannedFloorContainsCarAndWallStopsItBeforeEdge()
+        {
+            var room = new RoomArena();
+            room.SetFloor(new List<Vector2>{ new(-1,-1),new(-1,1),new(1,1),new(1,-1) });
+            room.AddWall(new List<Vector2>{new(-1,.65f),new(1,.65f)},0,1.2f);
+            room.AddWall(new List<Vector2>{new(-1,.2f),new(1,.2f)},.65f,1.2f);
+            Assert.That(room.Lines.Count,Is.EqualTo(5));
+            Assert.That(room.Fits(Vector2.zero),Is.True);
+            Assert.That(room.Fits(new Vector2(.95f,0)),Is.False);
+            Assert.That(room.Fits(new Vector2(0,.61f)),Is.False);
+            var anchor = new GameObject("RotatedFloor");
+            anchor.transform.SetPositionAndRotation(new Vector3(3,.4f,-1),Quaternion.Euler(0,57,0));
+            var keyboard = new FakeKeyboardSource();
+            var sandbox = CreateARSandboxForTest(anchor.transform,new RCCarInputRouter(keyboard));
+            try
+            {
+                room.Build(sandbox.Root.transform);
+                Physics.SyncTransforms();
+                keyboard.Press(Key.W);
+                for(uint tick=1;tick<=100;tick++) StepSandbox(sandbox,tick);
+                var z = anchor.transform.InverseTransformPoint(sandbox.Motor.Body.position).z;
+                Assert.That(z, Is.InRange(.43f,.56f));
+                Assert.That(sandbox.ObstacleImpactCount,Is.GreaterThan(0));
+                sandbox.CycleCamera();
+                sandbox.CycleCamera();
+                Assert.That(sandbox.ChaseCamera.transform.Find("Dash").gameObject.activeSelf,Is.True);
+                sandbox.CycleCamera();
+                Assert.That(sandbox.Root.transform.Find("Virtual arena").gameObject.activeSelf,Is.False);
+            }
+            finally { sandbox.DisposeImmediate(); UnityEngine.Object.DestroyImmediate(anchor); }
+        }
+
+        [Test]
+        public void ARFreeDriveVirtualBoundaryIsInvisibleAndContainsCar()
+        {
+            var anchorGo = new GameObject("BoundaryTestAnchor");
+            anchorGo.transform.SetPositionAndRotation(new Vector3(0f, 0.4f, 0f), Quaternion.identity);
+            var keyboard = new FakeKeyboardSource();
+            RCSprintSandbox sandbox = null;
+            try
+            {
+                sandbox = CreateARSandboxForTest(anchorGo.transform, new RCCarInputRouter(keyboard));
+
+                Transform boundary = sandbox.Root.transform.Find("RCCar_FreeDriveGround/VirtualBoundary");
+                Assert.That(boundary, Is.Not.Null, "AR free-drive builds a conservative virtual boundary around the placed car.");
+                BoxCollider[] walls = boundary.GetComponentsInChildren<BoxCollider>(true);
+                Assert.That(walls.Length, Is.EqualTo(4), "Boundary is a simple four-sided collider frame.");
+                foreach (BoxCollider wall in walls)
+                {
+                    Assert.That(wall.gameObject.name, Does.StartWith("VirtualBoundary_"));
+                    Assert.That(wall.GetComponent<VirtualBoundaryMarker>(), Is.Not.Null,
+                        "Boundary colliders are explicitly marked as gameplay-only virtual walls.");
+                    Assert.That(wall.isTrigger, Is.False, "Boundary physically contains the car.");
+                    Assert.That(wall.GetComponent<Renderer>(), Is.Null, "Virtual boundary must be invisible while driving.");
+                }
+                Assert.That(boundary.GetComponentsInChildren<Renderer>(true).Length, Is.Zero);
+                Assert.That(sandbox.Root.GetComponentsInChildren<Renderer>(true).Length, Is.Not.Zero,
+                    "The car visual still renders; only the boundary is invisible.");
+
+                int boundaryEvents = 0;
+                sandbox.OnBoundaryImpact += _ => boundaryEvents++;
+                int lastCount = 0;
+                int lastImpactTick = -1000;
+                bool rateLimitViolated = false;
+                float maxLocalZ = float.MinValue;
+                keyboard.Press(Key.W);
+                for (uint tick = 1; tick <= 360; tick++)
+                {
+                    StepSandbox(sandbox, tick);
+                    Vector3 local = sandbox.Root.transform.InverseTransformPoint(sandbox.Motor.Body.position);
+                    if (local.z > maxLocalZ) maxLocalZ = local.z;
+                    if (sandbox.BoundaryImpactCount != lastCount)
+                    {
+                        if (lastImpactTick >= 0 && (int)tick - lastImpactTick < 15) rateLimitViolated = true;
+                        lastImpactTick = (int)tick;
+                        lastCount = sandbox.BoundaryImpactCount;
+                    }
+                }
+
+                Vector3 finalLocal = sandbox.Root.transform.InverseTransformPoint(sandbox.Motor.Body.position);
+                Assert.That(sandbox.BoundaryImpactCount, Is.GreaterThanOrEqualTo(1),
+                    "Car reaches and collides with the virtual boundary.");
+                Assert.That(boundaryEvents, Is.EqualTo(sandbox.BoundaryImpactCount));
+                Assert.That(sandbox.ObstacleImpactCount, Is.EqualTo(0), "Boundary feedback is reported separately from obstacles.");
+                Assert.That(sandbox.LastImpactWasBoundary, Is.True);
+                Assert.That(sandbox.LastImpactSummary, Does.StartWith("virtual-boundary:"));
+                Assert.That(sandbox.LastImpactSummary, Does.Contain("VirtualBoundary_"));
+                Assert.That(rateLimitViolated, Is.False, "Repeated boundary contact is rate-limited.");
+                Assert.That(sandbox.ImpactAudioPlayCount,
+                    Is.EqualTo(sandbox.ObstacleImpactCount + sandbox.BoundaryImpactCount));
+                Assert.That(maxLocalZ, Is.LessThan(3.35f), "Car must not pass through or tunnel out of the virtual boundary.");
+                Assert.That(finalLocal.z, Is.LessThan(3.3f));
+                Assert.That(finalLocal.z, Is.GreaterThan(2.5f), "Car actually drove to the boundary instead of stopping early.");
+                Assert.That(Mathf.Abs(finalLocal.x), Is.LessThan(3f));
+                Assert.That(finalLocal.y, Is.GreaterThan(-0.2f), "Car stays on the floor slab, not falling off the edge.");
+            }
+            finally
+            {
+                keyboard.ReleaseAll();
+                if (sandbox != null) sandbox.DisposeImmediate();
+                UnityEngine.Object.DestroyImmediate(anchorGo);
+            }
+        }
+
+        private static RCSprintSandbox CreateARSandboxForTest(Transform anchorParent, RCCarInputRouter router)
+        {
+            var course = Resources.Load<CourseDefinition>("RCSprint/RCSprint_Course");
+            var config = Resources.Load<VehicleConfig>("RCSprint/RCSprint_VehicleConfig");
+            var carPrefab = Resources.Load<GameObject>("RCSprint/RCSprint_Car");
+            return new RCSprintSandbox(
+                course, config, carPrefab,
+                Resources.Load<Material>("RCSprint/RCSprint_Ground"),
+                Resources.Load<Material>("RCSprint/RCSprint_Line"),
+                Resources.Load<Material>("RCSprint/RCSprint_Block"),
+                Resources.Load<Material>("RCSprint/RCSprint_Wall"),
+                Resources.Load<Material>("RCSprint/RCSprint_CarBody"),
+                Resources.Load<Material>("RCSprint/RCSprint_CarGlass"),
+                router, Vector3.zero, Quaternion.identity,
+                Resources.Load<AudioClip>("RCSprint/RCSprint_MotorLoop"),
+                anchorParent, arMode: true);
+        }
+
+        private static void StepSandbox(RCSprintSandbox sandbox, uint tick)
+        {
+            sandbox.SimTick(tick, SimWorld.TickSeconds);
+            Physics.Simulate(SimWorld.TickSeconds);
+        }
+
+        [UnityTest]
+        public IEnumerator LocalClientJoinsAndDrivesWhenHostStarts()
+        {
+            yield return LoadPlatformSceneForTest();
+            yield return EnterHostLobby();
+            const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            var controller = GetLobbyController();
+            var manager = controller.GetType().GetField("gameManager",F).GetValue(controller);
+            Invoke(manager,"FinishScanAndEnterLobby");
+            Assert.That((bool)Invoke(manager,"SelectGame","rc_sprint"),Is.True);
+            var html=Resources.Load<TextAsset>("RCSprint/Controller");
+            Assert.That(html,Is.Not.Null);
+            using var link = new LocalDriveLink(System.Net.IPAddress.Loopback,html.text,"123456",0);
+            manager.GetType().GetProperty("GuestLink").SetValue(manager,link);
+            string id=Guid.NewGuid().ToString("N");
+            string Request(string code,string owner)
+            {
+                using var tcp=new System.Net.Sockets.TcpClient();
+                tcp.ReceiveTimeout=2000;
+                tcp.Connect(System.Net.IPAddress.Loopback,new Uri(link.Address).Port);
+                using var stream=tcp.GetStream();
+                var msg=System.Text.Encoding.ASCII.GetBytes($"POST /drive/{code}/{owner}/0/1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n");
+                stream.Write(msg,0,msg.Length);
+                using var reader=new System.IO.StreamReader(stream);
+                return reader.ReadToEnd();
+            }
+            Assert.That(Request("000000",id),Does.Contain("403 Forbidden"));
+            Assert.That(Request("123456",id),Does.Contain("200 OK"));
+            Assert.That(Request("123456",Guid.NewGuid().ToString("N")),Does.Contain("403 Forbidden"));
+            Assert.That((bool)Invoke(manager,"StartSelectedGame"),Is.True);
+            Physics.simulationMode=SimulationMode.FixedUpdate;
+            yield return null;
+            yield return null;
+            for(int i=0;i<5;i++){Request("123456",id);yield return new WaitForFixedUpdate();}
+            var host=UnityEngine.Object.FindAnyObjectByType<RCSprintSandboxHost>();
+            var guest=host.Sandbox.Root.transform.Find("GuestCar");
+            Assert.That(guest,Is.Not.Null);
+            Vector3 before=guest.position;
+            for(int i=0;i<16;i++){Request("123456",id);yield return new WaitForFixedUpdate();}
+            Assert.That(Vector3.Distance(before,guest.position),Is.GreaterThan(.02f));
+            Assert.That(Request("123456",id),Does.Contain("\"cars\":[["));
+            Invoke(manager,"ReturnToLobby");
+            yield return null;
+            Assert.That(guest==null,Is.True);
+            manager.GetType().GetProperty("GuestLink").SetValue(manager,null);
+        }
+
         [UnityTest]
         public IEnumerator RCSprintDrivingHudSeparatesMenuAndPlacementControls()
         {
@@ -945,9 +1322,11 @@ namespace ARParty.RCCar.Tests
             var speedLayer = root.Q<VisualElement>("SandboxSpeedLayer");
             var topRight = root.Q<VisualElement>("SandboxTopRight");
             var menuButton = root.Q<Button>("SandboxMenuButton");
+            var topCameraButton = root.Q<Button>("SandboxTopCameraButton");
             var cameraButton = root.Q<Button>("SandboxCameraButton");
             var cameraLabel = root.Q<Label>("SandboxCameraLabel");
             var resumeButton = root.Q<Button>("SandboxMenuResumeButton");
+            var virtualCameraBanner = root.Q<VisualElement>("SandboxVirtualCameraBanner");
 
             Assert.That(placeOverlay, Is.Not.Null);
             Assert.That(menuOverlay, Is.Not.Null);
@@ -955,9 +1334,13 @@ namespace ARParty.RCCar.Tests
             Assert.That(speedLayer, Is.Not.Null);
             Assert.That(topRight, Is.Not.Null);
             Assert.That(menuButton, Is.Not.Null);
+            Assert.That(topCameraButton, Is.Not.Null);
             Assert.That(cameraButton, Is.Not.Null);
             Assert.That(cameraLabel, Is.Not.Null);
             Assert.That(resumeButton, Is.Not.Null);
+            Assert.That(virtualCameraBanner, Is.Not.Null);
+            Assert.That(virtualCameraBanner.ClassListContains("hidden"), Is.True,
+                "Virtual camera identification badge stays hidden in the virtual fallback.");
 
             // Editor fallback is driving immediately: placement and pause overlays hidden,
             // driving HUD and controls visible. Full-screen wrappers must never block taps.
@@ -968,6 +1351,14 @@ namespace ARParty.RCCar.Tests
             Assert.That(topRight.ClassListContains("hidden"), Is.False, "Menu button visible while driving.");
             Assert.That(controlsHost.pickingMode, Is.EqualTo(PickingMode.Ignore),
                 "Full-screen controls host must not intercept pointer input meant for other UI.");
+
+            string topBefore = cameraLabel.text;
+            SimulateTap(topCameraButton);
+            yield return null;
+            Assert.That(cameraLabel.text, Is.Not.EqualTo(topBefore),
+                "Camera icon button beside the burger menu switches camera view.");
+            Assert.That(cameraLabel.text, Does.Contain("COCKPIT"),
+                "In the virtual fallback the camera button cycles chase to roof.");
 
             SimulateTap(menuButton);
             yield return null;
@@ -997,6 +1388,104 @@ namespace ARParty.RCCar.Tests
             Assert.That(host.Sandbox, Is.Not.Null);
             Assert.That(ReferenceEquals(host.Sandbox.Input, viewRouter), Is.True,
                 "Sandbox input must be the same router the touch controls drive.");
+        }
+
+        [UnityTest]
+        public IEnumerator SteeringWheelPointerDragAccumulatesFullTurnsReversesAndSpringsBack()
+        {
+            yield return LoadPlatformSceneForTest();
+            yield return EnterHostLobby();
+
+            const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            object controller = GetLobbyController();
+            object gameManager = controller.GetType().GetField("gameManager", F).GetValue(controller);
+            Invoke(gameManager, "FinishScanAndEnterLobby");
+            Assert.That((bool)Invoke(gameManager, "SelectGame", "rc_sprint"), Is.True);
+            Assert.That((bool)Invoke(gameManager, "StartSelectedGame"), Is.True);
+            yield return null;
+            yield return null;
+            yield return null;
+
+            VisualElement root = GetLobbyRoot();
+            VisualElement wheel = root.Q<VisualElement>("SteerWheel");
+            Assert.That(wheel, Is.Not.Null, "Steering wheel must exist in the live RC Sprint HUD.");
+            Assert.That(wheel.worldBound.width, Is.GreaterThan(40f), "Steering wheel must be laid out for drag.");
+            Assert.That(wheel.worldBound.height, Is.GreaterThan(40f));
+
+            var view = (RCCarControlsView)controller.GetType().GetField("rcControlsView", F).GetValue(controller);
+            Assert.That(view, Is.Not.Null);
+            Assert.That(view.IsInteractive, Is.True, "Controls are live while driving in the virtual fallback.");
+
+            Vector2 center = wheel.worldBound.center;
+            float radius = Mathf.Min(wheel.worldBound.width, wheel.worldBound.height) * 0.32f;
+            // Start at 12 o'clock on the wheel rather than its centre.
+            Vector2 start = center + new Vector2(0f, -radius);
+            SendWheelPointerEvent(wheel, EventType.MouseDown, start);
+            Assert.That(view.Router.HasActiveTouch, Is.True, "Pointer down grabs the steering wheel.");
+            Assert.That(view.Sample(1).Steer, Is.EqualTo(0f).Within(0.0001f),
+                "Grabbing the wheel must not jump the steering angle.");
+
+            // Drag two full clockwise turns (24 x 30 degrees). Steering saturates at 720 degrees
+            // of wheel travel while the visible/accumulated wheel angle keeps increasing.
+            uint tick = 2;
+            float previousWheel = view.WheelAngle;
+            for (int step = 1; step <= 24; step++)
+            {
+                float deg = -90f + step * 30f;
+                Vector2 point = center + new Vector2(Mathf.Cos(deg * Mathf.Deg2Rad), Mathf.Sin(deg * Mathf.Deg2Rad)) * radius;
+                SendWheelPointerEvent(wheel, EventType.MouseDrag, point);
+                Assert.That(view.WheelAngle - previousWheel, Is.EqualTo(30f).Within(0.15f),
+                    "Wheel rotation must update continuously at step " + step + " across 0/360.");
+                previousWheel = view.WheelAngle;
+                float expectedSteer = Mathf.Clamp(view.WheelAngle / RCCarControlsView.MaxWheelDegrees, -1f, 1f);
+                DriveCommand command = view.Sample(tick++);
+                Assert.That(command.Steer, Is.EqualTo(expectedSteer).Within(0.001f));
+                Assert.That(command.Steer, Is.InRange(-1f, 1f), "Vehicle steering respects physical limits.");
+                if (step >= 24)
+                {
+                    Assert.That(command.Steer, Is.EqualTo(1f).Within(0.001f),
+                        "Full right lock is reached after 720 degrees and stays clamped at step " + step);
+                }
+            }
+
+            Assert.That(view.WheelAngle, Is.EqualTo(720f).Within(0.5f),
+                "Continuous circular dragging must accumulate two full turns without jumps.");
+            Assert.That(view.Sample(tick++).Steer, Is.EqualTo(1f).Within(0.001f));
+
+            // Reverse direction 22 x 30 degrees counter-clockwise: wheel angle falls to ~60
+            // degrees and steering eases off smoothly below full lock.
+            for (int step = 1; step <= 22; step++)
+            {
+                float deg = 630f - step * 30f;
+                Vector2 point = center + new Vector2(Mathf.Cos(deg * Mathf.Deg2Rad), Mathf.Sin(deg * Mathf.Deg2Rad)) * radius;
+                SendWheelPointerEvent(wheel, EventType.MouseDrag, point);
+                Assert.That(previousWheel - view.WheelAngle, Is.EqualTo(30f).Within(0.15f),
+                    "Reversing rotation direction must reduce the wheel angle smoothly at step " + step);
+                previousWheel = view.WheelAngle;
+            }
+
+            Assert.That(view.WheelAngle, Is.EqualTo(60f).Within(0.5f));
+            Assert.That(view.Sample(tick++).Steer, Is.EqualTo(60f / 720f).Within(0.01f),
+                "Steering eases back proportionally once the wheel returns inside lock travel.");
+
+            // Lifting the finger neutralizes steering immediately, then the wheel springs back.
+            SendWheelPointerEvent(wheel, EventType.MouseUp, center + new Vector2(radius * 0.5f, radius * 0.866f));
+            Assert.That(view.Router.HasActiveTouch, Is.False, "Pointer up releases the steering wheel.");
+            Assert.That(view.Sample(tick++).Steer, Is.EqualTo(60f / 720f).Within(0.001f),
+                "Release starts the spring from the held angle.");
+            Assert.That(Mathf.Abs(view.WheelAngle), Is.GreaterThan(1f),
+                "Wheel rotation eases back over time instead of snapping instantly on pointer up.");
+
+            int frames = 0;
+            while (Mathf.Abs(view.WheelAngle) > 0.01f && frames < 180)
+            {
+                frames++;
+                yield return null;
+            }
+
+            Assert.That(view.Sample(tick++).Steer,Is.EqualTo(0f).Within(.001f));
+            Assert.That(Mathf.Abs(view.WheelAngle), Is.LessThan(0.01f),
+                "Released wheel must spring back to center. angle=" + view.WheelAngle);
         }
 
         [UnityTest]
@@ -1269,6 +1758,40 @@ namespace ARParty.RCCar.Tests
         {
             VisualElement root = GetLobbyRoot();
             return root.Q<Label>("RoomCodeLabel").text;
+        }
+
+        /// <summary>Sends a real UI Toolkit pointer down/drag/up at a panel position, as a finger does.</summary>
+        private static void SendWheelPointerEvent(VisualElement element, EventType eventType, Vector2 position)
+        {
+            var source = new Event
+            {
+                type = eventType,
+                mousePosition = position,
+                button = 0,
+                clickCount = eventType == EventType.MouseDown ? 1 : 0
+            };
+
+            if (eventType == EventType.MouseDown)
+            {
+                using (PointerDownEvent down = PointerDownEvent.GetPooled(source))
+                {
+                    element.SendEvent(down);
+                }
+            }
+            else if (eventType == EventType.MouseDrag)
+            {
+                using (PointerMoveEvent move = PointerMoveEvent.GetPooled(source))
+                {
+                    element.SendEvent(move);
+                }
+            }
+            else if (eventType == EventType.MouseUp)
+            {
+                using (PointerUpEvent up = PointerUpEvent.GetPooled(source))
+                {
+                    element.SendEvent(up);
+                }
+            }
         }
 
         /// <summary>Real UI Toolkit tap: pointer down + up inside the element, as a finger does.</summary>

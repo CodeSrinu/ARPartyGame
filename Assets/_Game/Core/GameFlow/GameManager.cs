@@ -1,4 +1,5 @@
 using System;
+using ARParty.Games.RCSprint;
 using ARParty.Core.AR;
 using ARParty.Core.Feedback;
 using UnityEngine;
@@ -65,8 +66,39 @@ namespace ARParty.Core.GameFlow
             }
         }
 
+        public LocalDriveLink GuestLink { get; private set; }
+        public string GuestStatus { get; private set; } = "Invite driver on Wi-Fi";
+        public bool GuestPresent => GuestLink != null && GuestLink.Read(out _,out _);
+
+        public void ToggleGuest()
+        {
+            if (GuestLink != null) { CloseGuest(); return; }
+            if (!Session.IsHost || Session.SelectedGameId != GameCatalog.RCSprintId || CurrentState != MatchState.Lobby) return;
+            try
+            {
+                var address = LocalDriveLink.LocalAddress();
+                var page = Resources.Load<TextAsset>("RCSprint/Controller");
+                if (page == null) throw new InvalidOperationException("Missing controller");
+                GuestLink = new LocalDriveLink(address,page.text,UnityEngine.Random.Range(100000,1000000).ToString());
+                GuestStatus = GuestLink.Invite;
+            }
+            catch(Exception e)
+            {
+                GuestStatus = "Check Wi-Fi and tap to retry";
+                Debug.LogWarning("Guest unavailable: "+e.Message);
+            }
+        }
+
+        private void CloseGuest()
+        {
+            GuestLink?.Dispose();
+            GuestLink = null;
+            GuestStatus = "Invite driver on Wi-Fi";
+        }
+
         private void OnDestroy()
         {
+            CloseGuest();
             if (originProvider != null)
             {
                 originProvider.OnAlignmentChanged -= HandleAlignmentChanged;
@@ -185,6 +217,7 @@ namespace ARParty.Core.GameFlow
         public bool SelectGame(string gameId)
         {
             bool selected = Session.SelectGame(gameId);
+            if (selected && gameId != GameCatalog.RCSprintId) CloseGuest();
             if (selected) feedbackService?.PlayClick();
             return selected;
         }
@@ -320,6 +353,7 @@ namespace ARParty.Core.GameFlow
             host.transform.SetParent(transform, false);
             var sandboxHost = host.AddComponent<ARParty.Games.RCSprint.RCSprintSandboxHost>();
             sandboxHost.ConfigureFromResources();
+            sandboxHost.GuestLink = GuestLink;
             activeSandboxHost = host;
         }
 
@@ -345,6 +379,7 @@ namespace ARParty.Core.GameFlow
                 StopRCSprintSandbox();
             }
 
+            if (GuestLink != null) GuestLink.Snapshot = "{}";
             originProvider?.ResetAlignment();
             feedbackService?.PlayClick();
             SetState(MatchState.Lobby);
@@ -362,9 +397,11 @@ namespace ARParty.Core.GameFlow
                 StopRCSprintSandbox();
             }
 
+            CloseGuest();
             Session.LeaveRoom();
             HasScannedRoom = false;
             roomScanner?.ClearPlanes();
+            if (GuestLink != null) GuestLink.Snapshot = "{}";
             originProvider?.ResetAlignment();
             feedbackService?.PlayClick();
             SetState(MatchState.Home);
